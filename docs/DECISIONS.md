@@ -1,0 +1,52 @@
+# Architecture Decision Records
+
+Format: title · status · context · decision · consequences. Newest first.
+
+---
+
+## ADR-007 — Bounded steps and scoped permissions for reviewer agents
+**Status:** Accepted (2026-11-29)
+**Context:** Small local model can loop on tool calls; reviewers must not damage the tree.
+**Decision:** Review/analysis agents get `edit: deny` outside docs, `subagent: deny`, and a
+`steps` cap. Engineer agents keep full workspace access but cannot spawn subagents.
+**Consequences:** Safer sequential runs; orchestrator compensates for caps by splitting work smaller.
+
+## ADR-006 — No model overrides in agent definitions
+**Status:** Accepted (2026-11-29)
+**Context:** All agents must run on the session's LM Studio Qwen3 Next Flash model; invented
+model IDs break local runs.
+**Decision:** Omit `model:` from every agent file so subagents inherit the parent session model.
+**Consequences:** Single source of truth for model selection is the user's session choice.
+
+## ADR-005 — TDD with mandatory Product Manager acceptance gate
+**Status:** Accepted (2026-11-29)
+**Context:** User directive: development shall be test-driven; all work checked by a product
+manager subagent.
+**Decision:** Red→green→refactor commit order enforced per task; new `product-manager` agent owns
+acceptance criteria and is the only role that may mark tasks DONE. PM reviews every deliverable;
+if session volume proves unreliable, review batches by feature cluster (100% coverage retained) — recorded here as a deviation.
+**Consequences:** Higher session count per task; mitigated with minimal PM briefs (criteria + diff summary + test output).
+
+## ADR-004 — Strictly sequential subagent execution
+**Status:** Accepted (2026-11-29)
+**Context:** Local LM Studio model fails with concurrent agent sessions.
+**Decision:** One subagent at a time, always; orchestrator integrates and verifies between runs.
+**Consequences:** Slower wall-clock delivery; orchestrator performs integration/docs work directly to conserve subagent sessions.
+
+## ADR-003 — PostgreSQL-only persistence for MVP (no graph DB)
+**Status:** Accepted (2026-11-29), revisit in Phase 5 if measured need
+**Context:** Spec allows deferring dedicated graph infrastructure until justified.
+**Decision:** Postgres 16 with JSONB metadata, FTS for search, typed relationship table + recursive CTEs for graph traversal up to bounded depth. Redis only as job queue/cache.
+**Consequences:** One datastore keeps ops and tests simple; deep-path analytics may need materialised paths later.
+
+## ADR-002 — Baseline stack: React/Vite/FastAPI/Postgres/Redis/Docker Compose
+**Status:** Accepted (2026-11-29)
+**Context:** Greenfield repo; spec §11 baseline applies since no existing architecture to preserve.
+**Decision:** Adopt the spec baseline as-is (TanStack Query, Zustand, ECharts, React Flow, MapLibre; FastAPI/Pydantic/SQLAlchemy/Alembic).
+**Consequences:** Well-known ecosystem, good AI-assist affinity; Python 3.15 system interpreter risk mitigated by pinning + Docker fallback (see PROJECT_ASSESSMENT §6).
+
+## ADR-001 — Project location and scoping of OpenCode config
+**Status:** Accepted (2026-11-29)
+**Context:** Workspace is a container of unrelated projects; user confirmed `threatactors/` as target.
+**Decision:** Standalone git repo at `/Users/carl/Documents/workspace/threatactors`; all agents/skills project-scoped under its `.opencode/`; global OpenCode config untouched.
+**Consequences:** Clean isolation; agents only discoverable when working in this directory (intended).
