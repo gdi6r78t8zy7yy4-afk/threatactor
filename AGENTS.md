@@ -12,12 +12,14 @@ Read this file before doing any work in this repository. All agents follow it.
   sessions. Never launch two subagents simultaneously, even for independent tasks.
 - Sequence: delegate one task → wait for the idle report → inspect the actual diff and
   test output yourself → integrate → only then start the next subagent.
-- **Orchestrator goes silent while a subagent runs.** After launching one, end your turn
-  immediately — no tool calls or further generation until its idle report arrives (the
-  main session's own output is an LLM request; two active sessions break LM Studio).
-- On any LLM failure (context exceeded, server error): stop all work, schedule a retry in
-  **15 minutes** via automation, then retry with a reduced-context brief (selective file
-  reads, capped output ~80 lines). Never hammer-retry immediately.
+- **HARD GUARDRAIL — exactly one LLM session at any instant.** After launching a subagent,
+  end your turn immediately. Zero tool calls of any kind (no sleeps, no polls, no placeholder
+  questions, no status pings) until its idle report arrives — every orchestrator generation is
+  itself an LM Studio request and two concurrent sessions fail the model server.
+- **On any LLM failure** (context exceeded, 500s, stream errors): stop all work; schedule a
+  one-shot automation timer +15 minutes; when it fires, **continue autonomously without asking
+  permission**, retrying with a reduced-context brief (exact sections to read, output capped
+  ~80 lines). If it fails again: another 15-minute backoff. Never hammer-retry immediately.
 - Subagents inherit the session model. **Never set `model:` in agent files or override
   the LM Studio configuration.**
 - Keep subagent prompts small, focused and self-contained. Do not paste whole documents

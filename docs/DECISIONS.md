@@ -7,7 +7,7 @@ Format: title · status · context · decision · consequences. Newest first.
 ## ADR-008 — Strict single-session discipline with 15-minute failure backoff
 **Status:** Accepted (2026-11-29)
 **Context:** Threat Modeller review (P0-08) failed: LM Studio returned HTTP 500 "Context size has been exceeded" while the orchestrator session was also generating. User directive: one LLM session at a time; on failure wait 15 minutes before retrying.
-**Decision:** (a) Orchestrator ends its turn immediately after launching any subagent — zero tool calls/generation until the idle report lands. (b) On LLM failure, schedule retry via automation timer (+15 min), then retry with reduced context: reviewer briefs must name exact sections to read (not whole files where avoidable), drop cross-review reading in favour of independence-by-separation, and cap written output (~80 lines). (c) No sleep/poll; timers only.
+**Decision:** (a) Orchestrator ends its turn immediately after launching any subagent — zero tool calls/generation until the idle report lands. (b) On LLM failure, schedule retry via automation timer (+15 min), then retry with reduced context: reviewer briefs must name exact sections to read (not whole files where avoidable), drop cross-review reading in favour of independence-by-separation, and cap written output (~80 lines). (c) Strict silence while a child runs — zero tool calls of any kind, including polls and placeholder questions. (d) When the failure timer fires, continue autonomously without asking permission.
 **Consequences:** Wall-clock slows on failures; review depth slightly reduced — acceptable versus total session failure. P0-08 retried under this policy.
 
 ---
