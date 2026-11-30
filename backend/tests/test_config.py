@@ -15,6 +15,29 @@ from app.core.config import Settings, get_settings
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_cors_wildcard_origins_rejected() -> None:
+    """QA-01 (P1-01 review): CORS middleware hardcodes allow_credentials=True, so a wildcard
+    origin would echo any Origin with credentials — reject wildcards at validation."""
+    base = {
+        "database_url": "postgresql+asyncpg://u:p@h:5432/db",
+        "redis_url": "redis://h:6379/0",
+    }
+    with pytest.raises(ValidationError):
+        Settings(**base, cors_origins=["*"])
+    # Partial wildcards are unsupported by CORSMiddleware either — reject those too.
+    with pytest.raises(ValidationError):
+        Settings(**base, cors_origins=["https://*.acme.example"])
+
+
+def test_cors_explicit_allow_list_accepted() -> None:
+    base = {
+        "database_url": "postgresql+asyncpg://u:p@h:5432/db",
+        "redis_url": "redis://h:6379/0",
+    }
+    settings = Settings(**base, cors_origins=["http://localhost:5173"])
+    assert settings.cors_origins == ["http://localhost:5173"]
+
+
 def test_missing_required_vars_fail_fast(tmp_path: Path) -> None:
     """Startup with required vars absent must exit non-zero listing the variable names."""
     env = {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from fastapi import FastAPI
 from httpx import AsyncClient
 
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
@@ -25,3 +26,22 @@ async def test_overlong_client_value_is_truncated(client: AsyncClient) -> None:
     resp = await client.get("/api/v1/healthz", headers={"X-Request-ID": "x" * 500})
     rid = resp.headers.get("x-request-id", "")
     assert 0 < len(rid) <= 128
+
+
+async def test_illegal_characters_not_echoed(client: AsyncClient) -> None:
+    """QA-03: character-class guard — unsafe client ids are replaced, never echoed verbatim."""
+    resp = await client.get("/api/v1/healthz", headers={"X-Request-ID": "bad id\nwith evil"})
+    rid = resp.headers.get("x-request-id", "")
+    assert HEX32.match(rid), f"illegal client value must be replaced by generated id, got {rid!r}"
+
+
+async def test_unhandled_500_carries_request_id(app: FastAPI, client: AsyncClient) -> None:
+    """QA-02: even the generic 500 response must carry X-Request-ID for log correlation."""
+
+    @app.get("/_probe/rid-boom")
+    async def boom() -> dict[str, bool]:
+        raise RuntimeError("forced unhandled failure")
+
+    resp = await client.get("/_probe/rid-boom", headers={"X-Request-ID": "trace-acme-500"})
+    assert resp.status_code == 500
+    assert resp.headers.get("x-request-id") == "trace-acme-500"
