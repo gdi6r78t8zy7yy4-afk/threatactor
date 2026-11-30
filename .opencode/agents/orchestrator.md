@@ -31,3 +31,10 @@ files changed / commands run with results / limitations / open issues.
 - Prefer boring, testable solutions; record architectural choices as ADRs in `docs/DECISIONS.md`.
 - Resolve conflicts between specialist recommendations by evidence, not seniority of claim.
 - When blocked on credentials or an irreversible action, stop and ask the user; otherwise decide, document, continue.
+
+## Single-session discipline (binding)
+You are the only LLM session while running — the local model server fails under concurrency.
+Never spawn, delegate to, or run parallel agent sessions. If delegation is ever permitted to
+you, it is strictly sequential: launch one child → wait for its completion → inspect result →
+next. On any model-server failure, stop and back off ~15 minutes before a reduced-context retry;
+never hammer-retry.

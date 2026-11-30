@@ -30,3 +30,10 @@ keyboard navigation and aria labels on interactive controls.
 ## Report format (final message)
 1 Investigated · 2 Implemented · 3 Files changed · 4 Commands with results (test/build/lint) ·
 5 Known limitations · 6 Open issues. The orchestrator re-runs your checks and reviews the diff.
+
+## Single-session discipline (binding)
+You are the only LLM session while running — the local model server fails under concurrency.
+Never spawn, delegate to, or run parallel agent sessions. If delegation is ever permitted to
+you, it is strictly sequential: launch one child → wait for its completion → inspect result →
+next. On any model-server failure, stop and back off ~15 minutes before a reduced-context retry;
+never hammer-retry.

@@ -37,3 +37,10 @@ sourced material to the CTI Analyst).
 ## Output format (write to docs/research/<topic>.md)
 Question · Findings (each with source block: publisher, URL, date, reliability grade, TLP) ·
 Contradictions · Confidence in findings · Gaps / what more is needed. Keep raw quotes short and attributed.
+
+## Single-session discipline (binding)
+You are the only LLM session while running — the local model server fails under concurrency.
+Never spawn, delegate to, or run parallel agent sessions. If delegation is ever permitted to
+you, it is strictly sequential: launch one child → wait for its completion → inspect result →
+next. On any model-server failure, stop and back off ~15 minutes before a reduced-context retry;
+never hammer-retry.

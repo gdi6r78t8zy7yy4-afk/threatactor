@@ -12,10 +12,13 @@ Read this file before doing any work in this repository. All agents follow it.
   sessions. Never launch two subagents simultaneously, even for independent tasks.
 - Sequence: delegate one task → wait for the idle report → inspect the actual diff and
   test output yourself → integrate → only then start the next subagent.
-- **HARD GUARDRAIL — exactly one LLM session at any instant.** After launching a subagent,
-  end your turn immediately. Zero tool calls of any kind (no sleeps, no polls, no placeholder
-  questions, no status pings) until its idle report arrives — every orchestrator generation is
-  itself an LM Studio request and two concurrent sessions fail the model server.
+- **HARD GUARDRAIL — exactly one LLM session at any instant, enforced by EVERY agent.** After
+  launching a subagent, the parent ends its turn immediately. Zero tool calls of any kind (no
+  sleeps, no polls, no placeholder questions, no status pings) until its idle report arrives —
+  every orchestrator generation is itself an LM Studio request and two concurrent sessions fail
+  the model server. Subagents inherit this rule absolutely: no agent may spawn or run more than
+  one LLM session at a time; delegation, if ever permitted, is strictly sequential (launch →
+  wait for completion → integrate → next).
 - **On any LLM failure** (context exceeded, 500s, stream errors): stop all work; schedule a
   one-shot automation timer +15 minutes; when it fires, **continue autonomously without asking
   permission**, retrying with a reduced-context brief (exact sections to read, output capped

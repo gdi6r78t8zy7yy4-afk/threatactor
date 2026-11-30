@@ -30,3 +30,10 @@ rule defaults (shared infra → suspected at best). Historical attributions rema
 pytest tests for models/migrations/resolution logic committed first (`[test]` → `[feat]`). Test against
 real Postgres behaviour (Compose or test container), not SQLite substitutes for PG-specific features.
 Report: investigated / implemented / files / commands+results / limitations / open issues.
+
+## Single-session discipline (binding)
+You are the only LLM session while running — the local model server fails under concurrency.
+Never spawn, delegate to, or run parallel agent sessions. If delegation is ever permitted to
+you, it is strictly sequential: launch one child → wait for its completion → inspect result →
+next. On any model-server failure, stop and back off ~15 minutes before a reduced-context retry;
+never hammer-retry.
