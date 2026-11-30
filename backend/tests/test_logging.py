@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core.logging_config import JsonLogFormatter
 
@@ -31,7 +31,7 @@ def test_json_line_contains_core_fields() -> None:
 def test_timestamp_is_utc_aware() -> None:
     payload = json.loads(JsonLogFormatter().format(_record()))
     ts = datetime.fromisoformat(payload["timestamp"])
-    assert ts.tzinfo is not None and ts.utcoffset() == timezone.utc.utcoffset(None)
+    assert ts.tzinfo is not None and ts.utcoffset() == UTC.utcoffset(None)
 
 
 def test_exception_serialised_as_text_field() -> None:

@@ -1,4 +1,4 @@
-"""Request-id contract (P1-01): every response carries X-Request-ID; client value echoed/sanitised."""
+"""Request-id contract (P1-01): responses carry X-Request-ID; client value echoed/sanitised."""
 
 from __future__ import annotations
 

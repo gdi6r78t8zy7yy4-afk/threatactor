@@ -22,6 +22,7 @@ def test_missing_required_vars_fail_fast(tmp_path: Path) -> None:
         for k, v in os.environ.items()
         if k not in {"DATABASE_URL", "REDIS_URL", "HEALTH_CHECK_TIMEOUT_SECONDS"}
     }
+    env["PYTHONPATH"] = str(BACKEND_ROOT)
     # Run from an empty dir so no .env can satisfy the requirement either.
     proc = subprocess.run(
         [sys.executable, "-c", "from app.core.config import get_settings; get_settings()"],

@@ -1,0 +1,83 @@
+"""Application configuration — pydantic-settings, fail-fast on invalid or missing input.
+
+Required variables are surfaced by name in the raised SettingsError so operators see exactly
+what is missing at startup (P1-01 acceptance). Secrets arrive via environment only; `.env` is a
+local-dev convenience and never committed.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, ValidationError, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+#: Environment variables that must be present for startup to proceed.
+REQUIRED_VARS: tuple[str, ...] = ("DATABASE_URL", "REDIS_URL")
+
+
+class ConfigurationError(RuntimeError):
+    """Raised at startup when configuration is missing or invalid (fail-fast)."""
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    environment: Literal["local", "test", "production"] = "local"
+    log_level: LogLevel = "INFO"
+
+    # Required — startup fails listing these names when absent.
+    database_url: str
+    redis_url: str
+
+    health_check_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
+    cors_origins: list[str] = []
+
+    @field_validator("database_url")
+    @classmethod
+    def _require_asyncpg_dsn(cls, value: str) -> str:
+        if not value.startswith("postgresql+asyncpg://"):
+            raise ValueError(
+                "must use the postgresql+asyncpg:// scheme (the async engine is the only "
+                "supported driver)"
+            )
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def _require_redis_scheme(cls, value: str) -> str:
+        if not value.startswith(("redis://", "rediss://")):
+            raise ValueError("must use the redis:// or rediss:// scheme")
+        return value
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Cached settings accessor; fails fast listing missing variables by name.
+
+    Tests clear the cache via ``get_settings.cache_clear()``.
+    """
+    try:
+        return Settings()  # pydantic-settings injects env/dotenv values
+    except ValidationError as exc:
+        missing = sorted(
+            {str(err["loc"][0]).upper() for err in exc.errors() if err["type"] == "missing"}
+        )
+        detail = "; ".join(
+            f"{'.'.join(str(part) for part in err['loc']) or '<root>'}: {err['msg']}"
+            for err in exc.errors()
+        )
+        missing_part = (
+            f" Missing required variable(s): {', '.join(missing)}." if missing else ""
+        )
+        raise ConfigurationError(
+            f"Backend startup aborted — invalid configuration.{missing_part} Details: {detail}"
+        ) from exc

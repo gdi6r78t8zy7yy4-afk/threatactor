@@ -19,11 +19,11 @@ from app.core.errors import (
 # Probe routes below are test-only surfaces to drive the central handler; they exist on no
 # production router.
 DOMAIN_CASES = [
-    pytest.param("not_found", 404, "not_found", id="not-found"),
-    pytest.param("conflict", 409, "conflict", id="conflict"),
-    pytest.param("permission_denied", 403, "permission_denied", id="permission-denied"),
-    pytest.param("authentication_required", 401, "authentication_required", id="authn"),
-    pytest.param("external_service_error", 502, "external_service_error", id="external"),
+    pytest.param(("not_found", 404, "not_found"), id="not-found"),
+    pytest.param(("conflict", 409, "conflict"), id="conflict"),
+    pytest.param(("permission_denied", 403, "permission_denied"), id="permission-denied"),
+    pytest.param(("authentication_required", 401, "authentication_required"), id="authn"),
+    pytest.param(("external_service_error", 502, "external_service_error"), id="external"),
 ]
 
 
