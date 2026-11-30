@@ -41,6 +41,19 @@ class Settings(BaseSettings):
     health_check_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     cors_origins: list[str] = []
 
+    @field_validator("cors_origins")
+    @classmethod
+    def _reject_wildcard_origins(cls, value: list[str]) -> list[str]:
+        # CORS middleware always sets allow_credentials=True (ADR-009 cookie sessions), so a
+        # wildcard would echo any Origin with credentials — the classic credentialed-CORS flaw.
+        bad = [origin for origin in value if "*" in origin]
+        if bad:
+            raise ValueError(
+                "wildcard CORS origins are forbidden under credential mode; list explicit origins "
+                f"(offending: {', '.join(bad)})"
+            )
+        return value
+
     @field_validator("database_url")
     @classmethod
     def _require_asyncpg_dsn(cls, value: str) -> str:

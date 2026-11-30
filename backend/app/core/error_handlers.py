@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.errors import AppError, ErrorCode
-from app.core.request_context import get_request_id
+from app.core.request_context import REQUEST_ID_HEADER, get_request_id
 
 logger = logging.getLogger("app.errors")
 
@@ -86,6 +86,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     return JSONResponse(
         status_code=500,
         content=_envelope(ErrorCode.INTERNAL_ERROR.value, "An internal server error occurred."),
+        # QA-02: unhandled exceptions unwind past RequestIDMiddleware's response header step,
+        # so the 500 itself must carry the id that correlates it with the structured log line.
+        headers={REQUEST_ID_HEADER: request_id} if request_id else None,
     )
 
 
