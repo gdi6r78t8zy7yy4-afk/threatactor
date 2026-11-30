@@ -1,0 +1,41 @@
+# Integration-tier overlay (docs/TEST_STRATEGY.md §Environments):
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up
+# Ephemeral storage (tmpfs — nothing survives the run), ENVIRONMENT=test, and distinct host
+# ports so it can run alongside the dev stack. CI starts a fresh set per run (`down -v` is a
+# no-op safety net since there are no named volumes to clear).
+name: threatactors-test
+
+services:
+  postgres:
+    environment:
+      POSTGRES_DB: ${POSTGRES_TEST_DB:-threatactors_test}
+    ports: !override
+      - "127.0.0.1:${POSTGRES_TEST_PORT:-15432}:5432"
+    volumes: !override
+      - type: tmpfs
+        target: /var/lib/postgresql/data
+    restart: "no"
+
+  redis:
+    # No AOF — data is discarded with the container.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$${REDIS_PASSWORD}\""]
+    ports: !override
+      - "127.0.0.1:${REDIS_TEST_PORT:-16379}:6379"
+    volumes: !override
+      - type: tmpfs
+        target: /data
+    restart: "no"
+
+  api:
+    environment:
+      ENVIRONMENT: test
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
+    ports: !override
+      - "127.0.0.1:${API_TEST_PORT:-8001}:8000"
+    restart: "no"
+
+  worker:
+    environment:
+      ENVIRONMENT: test
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
+    restart: "no"

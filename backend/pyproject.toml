@@ -12,7 +12,15 @@ dependencies = [
     "asyncpg==0.32.0",
     "alembic==1.20.1",
     "redis==8.2.0",
+    "arq==0.28.0",
 ]
+
+[tool.uv]
+# arq 0.28 declares redis<6, but every symbol it imports (redis.asyncio Redis/ConnectionPool/
+# Retry/Sentinel, exceptions RedisError/ResponseError) exists unchanged in redis 8.2 and an
+# end-to-end enqueue→execute→result round-trip against real Redis 7 passed on py3.13
+# (ADR-012). Override keeps the pinned redis 8.2.0 used by P1-01 instead of downgrading it.
+override-dependencies = ["redis==8.2.0"]
 
 [dependency-groups]
 dev = [
