@@ -4,6 +4,14 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-012 — arq 0.28 with redis-py 8.2 via uv override-dependency
+**Status:** Accepted (2026-11-30) · source: P1-02 worker image build
+**Context:** Queue choice is arq [ADR-010], but arq 0.28.0 declares `redis[hiredis]<6` while the backend pins `redis==8.2.0` (P1-01). Downgrading redis would regress a dependency another agent pinned and tested; uv cannot resolve both constraints as declared.
+**Decision:** Add `arq==0.28.0` and force `redis==8.2.0` project-wide via `[tool.uv] override-dependencies`. Justified empirically: every symbol arq imports (`redis.asyncio.Redis/ConnectionPool/Retry/Sentinel`, `RedisError`, `ResponseError`) exists unchanged in redis 8.2, and an enqueue→execute→result round-trip against real Redis 7 passed on Python 3.13 (also re-proven end-to-end by `scripts/compose-smoke.sh` against the running worker).
+**Consequences:** One venv serves api+worker; no redis downgrade churn. Residual risk: arq is maintenance-mode and untested upstream against redis-py 8 — pip-audit/CI smoke (P1-07) watch for breakage; revisit queue choice if a future redis major removes an imported symbol.
+
+---
+
 ## ADR-011 — Graph query budget and truncation contract
 **Status:** Accepted (2026-11-30) · source: R2-C4, R4
 **Context:** Uncapped recursive CTEs + DOM graph rendering risk silently truncated graphs; analysts would read missing edges as absent relationships.
