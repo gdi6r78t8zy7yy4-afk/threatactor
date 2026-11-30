@@ -1,0 +1,47 @@
+[project]
+name = "threatactors-backend"
+version = "0.1.0"
+description = "Threat Actor Analysis Platform — FastAPI backend"
+requires-python = "==3.13.*"
+dependencies = [
+    "fastapi==0.165.0",
+    "uvicorn==0.55.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.3",
+    "sqlalchemy[asyncio]==2.1.9",
+    "asyncpg==0.32.0",
+    "alembic==1.20.1",
+    "redis==8.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "httpx==0.29.0",
+    "asgi-lifespan==2.1.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+    "bandit==1.9.4",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "T201"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+files = ["app"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]
