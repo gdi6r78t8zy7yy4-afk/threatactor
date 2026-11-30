@@ -17,8 +17,8 @@ a dated line to `History` on every transition. Keep one row per task; IDs are pe
 | P0-09 | Backend engineer architecture review | P1 | backend-engineer | P0-03 | findings consolidated to ARCHITECTURE/ADR | DONE | 80-line report committed b395ec2 | consolidation pending | REVIEW |
 | P0-10 | Frontend engineer architecture review | P1 | frontend-engineer | P0-09 | as above | DONE | 71-line report committed 99efaea | consolidation pending | REVIEW |
 | P0-11 | Data engineer data-model review | P1 | data-engineer | P0-10 | as above | DONE | 56-line report (this commit) | consolidation pending | REVIEW |
-| P0-12 | QA/Security architecture + quality-gate review | P1 | qa-security-engineer | P0-11 | findings consolidated; gates adjusted | IN_PROGRESS | — | — | IN_PROGRESS |
-| P0-13 | Consolidate reviews → roadmap v1.0 Accepted | P0 | orchestrator+PM | P0-07..P0-12 | ROADMAP marked Accepted; ADRs added as needed | READY | — | PM acceptance session planned | BACKLOG |
+| P0-12 | QA/Security architecture + quality-gate review | P1 | qa-security-engineer | P0-11 | findings consolidated; gates adjusted | DONE | 36-line report (this commit) | consolidated into ARCH v1.0 §6/§8 | REVIEW |
+| P0-13 | Consolidate reviews → roadmap v1.0 Accepted | P0 | orchestrator+PM | P0-07..P0-12 | ROADMAP marked Accepted; ADRs added as needed | DONE | ARCH v1.0 + ROADMAP v1.0 + ADR-009/010/011 | PM acceptance session running | REVIEW |
 | P1-01 | Backend scaffold (FastAPI, config, health) | P0 | backend-engineer | P0-13 | uvicorn serves /healthz+/readyz; tests green | BACKLOG | — | — | BACKLOG |
 | P1-02 | Docker Compose infra (postgres, redis, api, worker) | P0 | infrastructure-engineer | P1-01 | `docker compose up` healthy; volumes persist | BACKLOG | — | — | BACKLOG |
 | P1-03 | DB baseline + Alembic migration workflow | P0 | data-engineer | P1-02 | fresh migrate works; CI applies migrations | BACKLOG | — | — | BACKLOG |
@@ -36,3 +36,4 @@ Phase 2+ tasks are decomposed into this register at phase start (PM writes crite
 - 2026-11-29 P0-04..P0-06 implemented & verified: all 14 skills advertised live by OpenCode on creation; custom agents (cti-analyst, threat-modeller, backend-engineer, frontend-engineer, data-engineer) launched successfully as subagents.
 - 2026-11-29/30 P0-07..P0-11 reviews delivered and committed. P0-08 failed once (LM Studio "Context size exceeded") → retried after 15-min backoff per ADR-008, succeeded with reduced-context brief.
 - 2026-11-30 Single-session guardrail hardened in AGENTS.md §1 per user directive: strict silence during child sessions (zero tool calls), autonomous continuation after failure timers. PM acceptance session for P0-02..P0-11 scheduled at P0-13 close-out.
+- 2026-11-30 P0-12 delivered (REJECT-until-gated verdict; gates folded into ARCHITECTURE §6/§8 and ROADMAP Phase 1 entry gates). P0-13 consolidation complete: ARCHITECTURE v1.0 Accepted, ROADMAP v1.0 Accepted, ADR-009/010/011 added. PM acceptance session launched for all Phase 0 tasks.

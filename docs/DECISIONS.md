@@ -4,6 +4,26 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-011 — Graph query budget and truncation contract
+**Status:** Accepted (2026-11-30) · source: R2-C4, R4
+**Context:** Uncapped recursive CTEs + DOM graph rendering risk silently truncated graphs; analysts would read missing edges as absent relationships.
+**Decision:** Default traversal depth 2, hard max 4; Postgres `CYCLE` guard; statement timeout; responses carry `truncated`, `limit`, per-node `degree_total`/`degree_returned`; UI must surface "showing N of M" + expand affordance.
+**Consequences:** Slightly more complex graph API contract; eliminates a class of analytical-integrity failure.
+
+## ADR-010 — arq job queue; Python pinned 3.13
+**Status:** Accepted (2026-11-30) · source: R3, ARCHITECTURE §9
+**Context:** Job handles promised without queue choice; Python 3.15 has wheel gaps for our stack (zstandard/lz4 missing, orjson glibc constraints).
+**Decision:** arq on Redis for collection/correlation/export jobs (async-native with FastAPI/SQLAlchemy-async); backend pinned to CPython 3.13 in Docker image and pyproject; CI may add newer versions later as non-blocking matrix.
+**Consequences:** One queue library, testable via Redis test double at unit tier + real Redis in CI; avoids bleeding-edge wheel breakage mid-project.
+
+## ADR-009 — Auth mode: httpOnly cookie sessions for browser, scoped bearer tokens for API clients
+**Status:** Accepted (2026-11-30) · source: R6-QA1, R3-Critical
+**Context:** v0.1 left "httpOnly cookie option" ambiguous; dual-mode blocks CSRF/CORS/token-storage design.
+**Decision:** Browser SPA uses httpOnly SameSite=Strict cookies (access 15 min + refresh rotation with reuse detection); state-changing requests require custom header (CSRF mitigation). Programmatic access uses separate long-lived scoped bearer tokens, distinct issuance path. No mixed mode per client type.
+**Consequences:** One auth story per client class; CSRF strategy explicit; API-token revocation must be built into Phase 1 admin surface.
+
+---
+
 ## ADR-008 — Strict single-session discipline with 15-minute failure backoff
 **Status:** Accepted (2026-11-29)
 **Context:** Threat Modeller review (P0-08) failed: LM Studio returned HTTP 500 "Context size has been exceeded" while the orchestrator session was also generating. User directive: one LLM session at a time; on failure wait 15 minutes before retrying.

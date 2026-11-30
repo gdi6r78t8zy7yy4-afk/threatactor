@@ -1,112 +1,108 @@
 # Architecture
 
-Status: **v0.1 draft** — pending engineer/QA reviews (roadmap steps 9–10), then marked Accepted.
+Status: **v1.0 Accepted** (2026-11-30) — consolidated from reviews 01–06 (`docs/reviews/`).
+Review findings are folded in below; each major change cites its source review.
 
 ## 1. Goals & priorities
 
 Analytical correctness → evidence/provenance → data integrity → security → testability →
-maintainability → UX → performance. The system must remain useful with only public,
-key-free intelligence sources configured.
+maintainability → UX → performance. Must remain useful with only public, key-free sources.
 
 ## 2. System overview
 
 ```text
-┌──────────────── React SPA (Vite/TS/Tailwind) ────────────────┐
-│ TanStack Query · Zustand · ECharts · React Flow · MapLibre   │
-└───────────────▲ REST /api/v1 + WebSocket /ws ────────────────┘
-                │
-┌───────────────┴──────────── FastAPI (Python) ────────────────┐
-│ AuthN/RBAC · Actor/Campaign/Assessment APIs · Graph & search │
-│ Report generation · Audit log · Pydantic validation          │
-└───────▲──────────────────────────────────────────┬───────────┘
-        │ SQLAlchemy (async) + Alembic             │ enqueue jobs
-┌───────┴─────────┐                       ┌────────▼───────────┐
-│  PostgreSQL 16  │◄── normalise/resolve ──│ Worker pool (Redis │
-│  JSONB · FTS    │                        │ queue): connectors,│
-│  audit tables   │                        │ correlation, export│
-└─────────────────┘                       └────────▲───────────┘
-                                     MITRE STIX bundle · CISA KEV/advisories
-                                     NVD API · EPSS CSV · MISP REST · TAXII 2.1
+React SPA (Vite/TS/Tailwind; TanStack Query · Zustand · ECharts · React Flow)
+   │ REST /api/v1 + WebSocket /ws
+FastAPI: auth/RBAC+clearance · actor/campaign/assessment APIs · graph & search · reports · audit
+   │ SQLAlchemy(async)+Alembic          ▲ arq jobs (Redis queue)
+PostgreSQL 16: JSONB, FTS(tsvector+pg_trgm), partitioned run/audit tables
+   ◄── connectors: MITRE STIX · CISA KEV/advisories · NVD · EPSS · MISP · TAXII · RSS
 ```
 
-## 3. Backend structure (`backend/`)
+## 3. Backend structure (`backend/app/`)
 
-```text
-app/
-  main.py, config.py (pydantic-settings), deps.py
-  api/v1/{auth,actors,campaigns,intelligence,graph,timeline,vulns,reports,admin}.py
-  models/          SQLAlchemy ORM (domain tables + evidence + assessments)
-  schemas/         Pydantic request/response contracts
-  services/        business logic: actor_service, assessment_service, graph_service…
-  connectors/      one module per source behind Connector ABC
-    base.py        fetch → validate → normalise → upsert; retry/backoff/rate-limit hooks
-    mitre_attack.py cisa_kev.py cisa_advisories.py nvd.py epss.py misp.py taxii.py rss.py
-  correlation/     entity resolution, relationship discovery (rule-based + explainable)
-  workers/         job runner consuming Redis queue
-migrations/        Alembic
-tests/             pytest; fixtures with recorded/mocked external payloads
-```
+`api/v1/*` routers · `services/` business logic · `models/` ORM · `schemas/` Pydantic contracts ·
+`connectors/` (base.py + per-source) · `correlation/` rules · `workers/` arq tasks ·
+**`core/`**: domain errors + central handler, DB session/Base/provenance mixin, error-code registry,
+cursor-pagination helper, config. [R3]
 
-### Connector contract (every source implements this)
+Connector contract adds: per-source advisory lock during upsert + `ON CONFLICT` discipline; sync
+watermark persisted; SSRF allow-list, timeout, response-size and decompression caps declared in the
+ABC itself (enforced centrally, not per connector). [R3][R6-QA4]
 
-`fetch()` → `validate()` (Pydantic) → `normalise()` to internal model → `upsert()` with
-provenance. Cross-cutting: retry w/ exponential backoff + jitter, rate-limit awareness,
-per-source run log (`last_success`, error counts, health status). Failures are recoverable:
-runs are idempotent upserts keyed on source identity.
+## 4. Data model — authoritative additions over v0.1
 
-## 4. Data model (core entities)
+**Controlled confidence vocabularies** (one enum per context; never blended) [R1-J3]:
+`TierConfidence = confirmed|assessed|suspected` (relationship link strength) ·
+`AttributionLevel = identified|assessed|suspected|unknown` · `IcConfidence` 6-level IC scale
+(assessment judgements) · `MotivationStatus = confirmed|assessed|unknown`.
 
-- **ThreatActor** (+ aliases, external IDs, classification, motivations w/ confirmation state)
-- **Campaign**, **IntrusionSet**, **Incident**
-- **Malware**, **Tool**, **Vulnerability** (CVE, CVSS, KEV flag, EPSS), **Infrastructure**
-  (IP/domain/cert), **Organisation/Country/Victim**
-- **TechniqueMapping** — actor/campaign ↔ ATT&CK technique with observed|inferred flag,
-  confidence, evidence refs, attack-spec version
-- **Evidence** — first-class: source record ref, quote/description, URL, TLP marking,
-  collected_at; linked to any entity/assessment/mapping (polymorphic link table)
-- **Assessment** — dimension scores + rationale + confidence + author + assessed/review dates;
-  immutable history (new row per revision)
-- **Relationship** — typed edge between entities with confidence tier
-  (`confirmed|assessed|suspected`), evidence links, created_by (system rule id | analyst),
-  and reasoning text. Correlations are never anonymous.
-- **ACHAnalysis**, **KillChainStageObservation**, **DiamondInstance** for SAT support
-- **User/Role/Permission**, **AuditLog**, **IntelligenceReport**, **CollectionRun**
+- **Source** entity: publisher, type, `reliability` (Admiralty A–F), upstream-source FK/lineage so
+  republications count as ONE independent line. Evidence gains `reliability`, `upstream_source_id`,
+  `observation_time` (event time ≠ collection time; recency queries use it). [R1-C2][R5]
+- **Relationship**: typed edges with `edge_type` FK into a **versioned edge-type registry** (type,
+  directionality, allowed entity pairs, transitivity policy default non-transitive, rule tier ceiling);
+  `review_state = pending|accepted|rejected|suppressed` + reviewer/reviewed_at; schema CHECK: rows with
+  `created_by=rule:*` capped at `suspected`; **suppression signature table** keyed (rule_id, src, dst)
+  so dismissed edges are never re-minted. Third-party STIX/MISP relationship imports land as *claims*
+  (asserting party recorded), tier ≤ suspected. [R2-C1..C5][R5]
+- **Entity resolution**: per-type deterministic match keys only for auto-dedup within same source;
+  cross-source candidates go to `entity_merge` approval table (evidence-backed, analyst-approved);
+  merges set nullable `merged_into_id` tombstone — never DELETE, reversible by re-pointing links. [R1-C1][R5]
+- **AttributionStatement**: first-class object — question, competing hypotheses + ACH matrix ref,
+  evidence refs, alternatives considered, `AttributionLevel`, analyst, dates. Graph edges may point to it;
+  attribution is never expressed solely as a relationship tier. [R1-C3]
+- **ProtectedScope/PIR** entity: configured sectors/countries/orgs the org protects — target-relevance
+  scoring measures against this; without it that dimension stays unimplementable. [R1-J4]
+- **TechniqueMapping**: sub-technique granularity (`T1021.004`, parent mapping must NOT imply children),
+  `tactic` + `matrix` (enterprise|mobile|ics) per row, technique *name snapshot* at mapping time,
+  deprecation/replacement workflow flagging stale rows, inference basis (`analyst|source-asserted|rule-derived`)
+  + author, first/last seen, incident-level mappings allowed. ATT&CK ingestion pinned to named version (v20 baseline). [R2-M1..M4]
+- **DiamondInstance**: role-typed vertex links (`adversary|capability|infrastructure|victim`, many-per-role)
+  into existing entities; meta-characteristics as columns (confidence, complexity, multi-stage, extension);
+  activity-thread id + previous-instance link for phase transitions. [R2-M5]
+- **KillChainStageObservation**: enumerated 7 stages + `observation_state = observed|absent|unassessable`
+  (+ observability note; timestamps with uncertainty bounds) + defensive-intervention field. [R2-M6]
+- **Assessment**: `supersedes_id` self-FK lineage, `assessor_type human|rule`, mandatory override reason,
+  `weights_version` FK to weight-set registry — historical composites stay interpretable after reconfiguration. [R1][R5]
+- Storage: JSONB only for raw payloads/metadata; GIN tsvector + pg_trgm (aliases); composite btree on
+  relationship(src,dst) for CTEs; monthly partitioning of `collection_run`/`audit_log`; Evidence retained indefinitely. [R5]
 
-Provenance rule: every externally-sourced row carries `source_id`, `source_ref`,
-`collected_at`; analyst rows carry `author_id`, `created_at`. Nothing is silently overwritten.
+## 5. Frontend (`frontend/`)
 
-## 5. Frontend structure (`frontend/`)
+v0.1 plan stands plus: **URL state tier** (filters, focus node, date range, matrix selection router-serialised
+for shareable triage links) + query-key taxonomy, staleTime policy and cross-resource invalidation map [R4];
+graph contract must carry `truncated`, `limit`, per-node `degree_total` vs `degree_returned` — UI shows
+"showing N of M relationships" + expand affordance, never silent truncation [R2-C4][R4]; observed/inferred and
+confirmed/assessed/suspected use distinct tokenised channels (pattern/border/glyph), never one colour ramp [R4];
+widgets via react-grid-layout with versioned server-side schema `{version, widgets:[{id,type,x,y,w,h,config}], filters}`
+(saved config = query state, drag draft = Zustand; unknown types → placeholder) [R4]; **MapLibre deferred** —
+MVP targeting map uses ECharts geo + bundled TopoJSON (no IP→geo egress) [R4]; chart binning/matrix-cell/
+truncation logic in pure fixture-tested modules, thin components under Playwright smoke, MSW for API mocks, axe on graph/matrix routes [R4].
 
-Vite + React + TS; TanStack Query for server state, Zustand for UI state (filters, layout).
-Routes: Overview · Actors (+ detail workspace with tabs) · Campaigns · Graph (React Flow) ·
-ATT&CK matrix (ECharts heatmap w/ drill-down) · Vulnerabilities · Infrastructure · Victims ·
-Collection status · Reports · Analysis Workspace (ACH etc.) · Admin. Dark analytical theme,
-Tailwind design tokens; severity/confidence rendered consistently via shared components.
+## 6. Auth & security architecture — decisions resolved per QA review
 
-## 6. Auth & security architecture
+- **Auth mode (ADR-009):** browser sessions = httpOnly cookies (`SameSite=Strict`), access 15 min +
+  refresh rotation with reuse detection; CSRF via custom-header requirement on state-changing calls.
+  Programmatic API access = separate long-lived scoped bearer tokens. One mode per client type — no dual-mode ambiguity. [R6-QA1]
+- **RBAC + clearance:** role×capability matrix (admin/analyst/reader) AND user `clearance_tlp`; every read/export
+  filters by marking ≤ clearance; export boundary is the named enforcement point with a dedicated test suite. [R6-QA2/QA3]
+- Audit covers auth events, denied authorisation attempts and mutations (service-level hooks, not middleware-only). [R6-QA3][R3]
+- Connector SSRF posture as in §3 + negative fixtures proving private/link-local/metadata IPs refused. [R6-QA4]
+- Rate limiting on Redis backend (multi-worker safe) for auth/search. [R3]
 
-JWT access + refresh with httpOnly cookie option; argon2 password hashing; RBAC roles
-(admin/analyst/reader) enforced in FastAPI dependencies on every route; audit middleware
-for mutations; rate limiting (slowapi or similar) on auth + search; strict CORS allow-list;
-security headers; TLP marking preserved end-to-end from ingestion to export.
+## 7. Deployment — unchanged from v0.1 (Compose: postgres, redis, api, worker; env config; healthz/readyz).
 
-## 7. Deployment
+## 8. Testing architecture — Phase 1 gate additions [R6-QA5..QA7][R3]
 
-Docker Compose: `postgres`, `redis`, `api` (uvicorn), `worker`. Volumes for pgdata/redis.
-Env-based config (`pydantic-settings`, `.env`). Health endpoints `/healthz`, `/readyz`.
-Design keeps services stateless → future Kubernetes move is a packaging exercise, not a
-redesign. No extra infra (graph DB, search cluster) until measured need — PostgreSQL FTS +
-recursive CTEs cover MVP graph queries.
+`docs/TEST_STRATEGY.md` lands **before the first `[feat]` commit**. Blocking CI gates: ruff+mypy+bandit+pip-audit,
+eslint+tsc+vitest, secrets scan, coverage floor (no regressions), generated **role×endpoint authz matrix suite**,
+connector negative fixtures (SSRF refusal, malformed payloads, 429 retry), worker/job tests (idempotency, bounded
+retry, partial failure), migration upgrade-on-fresh-DB + seeded-row test. API integration uses httpx AsyncClient with
+lifespan (not sync TestClient) against real Postgres; Redis via test double for unit tier, real Redis in CI service.
 
-## 8. Testing architecture
+## 9. Resolved open questions
 
-Backend: pytest unit + API integration (httpx TestClient against ephemeral PG via docker or
-pg tmpfs in CI) + connector tests with recorded fixtures. Frontend: Vitest + RTL for
-components/logic; Playwright e2e smoke per phase. Security: ruff, bandit, pip-audit/npm audit,
-Semgrep (Phase 7). Details: `docs/TEST_STRATEGY.md` (lands Phase 1).
-
-## 9. Open questions → resolved by reviews
-
-Graph query depth/perf at scale; worker job model (queue vs scheduler); report export tooling
-(weasyprint vs docx templates); ATT&CK version pinning strategy. Engineer/QA review findings
-will be consolidated into DECISIONS.md before Phase 1 starts.
+Queue: **arq** on Redis (async-native, fits stack) [ADR-010] · Python pinned **3.13** backend (CI matrix later) [ADR-010]
+· Graph queries: default depth 2 / hard max 4, `CYCLE` guard, statement timeout, truncation flag surfaced [R2-C4]
+· ATT&CK pinned v20 at ingestion, re-validate on upgrade [R2].
