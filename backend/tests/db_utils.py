@@ -1,0 +1,107 @@
+"""Shared real-service test helpers (Postgres via alembic + env parsing).
+
+Used by the integration-tier suites (migrations, auth, authz). Each suite gets its own
+throwaway database so parallel-ish module runs never collide with dev data.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import asyncpg
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND_ROOT.parent
+
+
+def env_file_value(name: str) -> str:
+    for line in (REPO_ROOT / ".env").read_text().splitlines():
+        if line.startswith(f"{name}="):
+            return line.split("=", 1)[1].strip()
+    raise KeyError(f"{name} missing from repo-root .env")
+
+
+def pg_params(db: str) -> dict[str, object]:
+    return {
+        "user": env_file_value("POSTGRES_USER"),
+        "password": env_file_value("POSTGRES_PASSWORD"),
+        "host": "127.0.0.1",
+        "port": int(env_file_value("POSTGRES_PORT")),
+        "database": db,
+    }
+
+
+def dsn(db: str) -> str:
+    p = pg_params(db)
+    return f"postgresql+asyncpg://{p['user']}:{p['password']}@{p['host']}:{p['port']}/{db}"
+
+
+def run_alembic(*args: str, db: str) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["DATABASE_URL"] = dsn(db)
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=BACKEND_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def fresh_database(db: str) -> Iterator[str]:
+    """Module-scoped fixture body: recreate `db`, migrate to head, yield, drop."""
+    import asyncio
+
+    async def create() -> None:
+        conn = await asyncpg.connect(**pg_params("postgres"))  # type: ignore[arg-type]
+        try:
+            await conn.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                f"WHERE datname='{db}' AND pid <> pg_backend_pid()"
+            )
+            await conn.execute(f"DROP DATABASE IF EXISTS {db}")
+            await conn.execute(f"CREATE DATABASE {db}")
+        finally:
+            await conn.close()
+
+    async def drop() -> None:
+        conn = await asyncpg.connect(**pg_params("postgres"))  # type: ignore[arg-type]
+        try:
+            await conn.execute(f"DROP DATABASE IF EXISTS {db}")
+        finally:
+            await conn.close()
+
+    asyncio.run(create())
+    up = run_alembic("upgrade", "head", db=db)
+    assert up.returncode == 0, f"migrate failed: {up.stderr}"
+    yield db
+    asyncio.run(drop())
+
+
+def seed_users(db: str, users: list[tuple[str, str, str, str]]) -> None:
+    """Create users via the app's own hashing service. users = (email, pw, role, clearance)."""
+    import json
+
+    env = os.environ.copy()
+    env["DATABASE_URL"] = dsn(db)
+    script = f"""
+import asyncio, json
+from sqlalchemy.ext.asyncio import create_async_engine
+from app.services.auth_service import create_user
+async def main():
+    engine = create_async_engine({dsn(db)!r})
+    for email, pw, role, clearance in json.loads({json.dumps(users)!r}):
+        await create_user(engine, email, pw, role=role, clearance=clearance)
+    await engine.dispose()
+asyncio.run(main())
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script], cwd=BACKEND_ROOT, env=env,
+        capture_output=True, text=True, timeout=120,
+    )
+    assert proc.returncode == 0, f"seed failed: {proc.stderr}"
