@@ -1,0 +1,164 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { http, HttpResponse } from "msw";
+
+import { apiJson, ApiError, setSessionLostHandler } from "../src/api/client";
+import { server } from "./server";
+
+const calls: string[] = [];
+
+beforeEach(() => {
+  calls.length = 0;
+  document.cookie = "csrf_token=csrf-abc-123; path=/";
+});
+afterEach(() => setSessionLostHandler(null));
+
+describe("CSRF double-submit", () => {
+  it("attaches X-CSRF-Token from the csrf_token cookie on state-changing requests", async () => {
+    server.use(
+      http.post("/api/v1/things", ({ request }) => {
+        calls.push(request.headers.get("X-CSRF-Token") ?? "MISSING");
+        return HttpResponse.json({ ok: true });
+      }),
+    );
+    await apiJson("/api/v1/things", { method: "POST", body: JSON.stringify({}) });
+    expect(calls).toEqual(["csrf-abc-123"]);
+  });
+
+  it("does not attach the header on GET", async () => {
+    server.use(
+      http.get("/api/v1/things", ({ request }) => {
+        calls.push(request.headers.get("X-CSRF-Token") ?? "MISSING");
+        return HttpResponse.json([]);
+      }),
+    );
+    await apiJson("/api/v1/things");
+    expect(calls).toEqual(["MISSING"]);
+  });
+
+  it("sends cookies (credentials: include)", async () => {
+    server.use(
+      http.get("/api/v1/auth/me", ({ request }) => {
+        calls.push(request.credentials ?? "MISSING");
+        return HttpResponse.json({ user_id: "u1" });
+      }),
+    );
+    await apiJson("/api/v1/auth/me");
+    expect(calls).toEqual(["include"]);
+  });
+});
+
+describe("transparent single refresh", () => {
+  it("on 401, refreshes once and retries the original request", async () => {
+    let meCalls = 0;
+    let refreshCalls = 0;
+    server.use(
+      http.get("/api/v1/auth/me", () => {
+        meCalls += 1;
+        if (meCalls === 1) {
+          return HttpResponse.json(
+            { error: { code: "authentication_required", message: "Session expired.", details: {} } },
+            { status: 401 },
+          );
+        }
+        return HttpResponse.json({ user_id: "u1", role: "admin" });
+      }),
+      http.post("/api/v1/auth/refresh", () => {
+        refreshCalls += 1;
+        return HttpResponse.json({ user_id: "u1", role: "admin" });
+      }),
+    );
+    const me = await apiJson<{ user_id: string }>("/api/v1/auth/me");
+    expect(me.user_id).toBe("u1");
+    expect(refreshCalls).toBe(1);
+  });
+
+  it("concurrent 401s trigger exactly ONE refresh (single-flight)", async () => {
+    let refreshCalls = 0;
+    // jsdom fetch has no cookie jar, so 'rotation happened' is modelled by a flag the
+    // refresh handler flips — mimics the browser swapping in new access/refresh cookies.
+    let sessionFresh = false;
+    const guarded = () =>
+      sessionFresh
+        ? HttpResponse.json({ ok: true })
+        : HttpResponse.json(
+            { error: { code: "authentication_required", message: "x", details: {} } },
+            { status: 401 },
+          );
+    server.use(
+      http.get("/api/v1/a", guarded),
+      http.get("/api/v1/b", guarded),
+      http.post("/api/v1/auth/refresh", () => {
+        refreshCalls += 1;
+        sessionFresh = true;
+        return HttpResponse.json({ user_id: "u1" });
+      }),
+    );
+    // Both requests see a stale access token simultaneously.
+    await Promise.all([apiJson("/api/v1/a"), apiJson("/api/v1/b")]);
+    expect(refreshCalls).toBe(1);
+  });
+
+  it("revoked family: refresh fails -> ApiError + session-lost handler invoked, no retry loop", async () => {
+    let lost = 0;
+    setSessionLostHandler(() => {
+      lost += 1;
+    });
+    let meCalls = 0;
+    server.use(
+      http.get("/api/v1/auth/me", () => {
+        meCalls += 1;
+        return HttpResponse.json(
+          { error: { code: "authentication_required", message: "x", details: {} } },
+          { status: 401 },
+        );
+      }),
+      http.post("/api/v1/auth/refresh", () =>
+        HttpResponse.json(
+          { error: { code: "authentication_required", message: "Invalid refresh token.", details: {} } },
+          { status: 401 },
+        ),
+      ),
+    );
+    await expect(apiJson("/api/v1/auth/me")).rejects.toThrow(ApiError);
+    expect(meCalls).toBe(1); // no retry after failed refresh
+    expect(lost).toBe(1);
+  });
+
+  it("login endpoint itself is never refresh-retried", async () => {
+    let refreshCalls = 0;
+    server.use(
+      http.post("/api/v1/auth/login", () =>
+        HttpResponse.json(
+          { error: { code: "authentication_required", message: "Invalid email or password.", details: {} } },
+          { status: 401 },
+        ),
+      ),
+      http.post("/api/v1/auth/refresh", () => {
+        refreshCalls += 1;
+        return HttpResponse.json({});
+      }),
+    );
+    await expect(
+      apiJson("/api/v1/auth/login", { method: "POST", body: JSON.stringify({}) }),
+    ).rejects.toThrow(ApiError);
+    expect(refreshCalls).toBe(0);
+  });
+});
+
+describe("error envelope mapping", () => {
+  it("parses code + message from the standard envelope", async () => {
+    server.use(
+      http.get("/api/v1/boom", () =>
+        HttpResponse.json(
+          { error: { code: "permission_denied", message: "You do not have permission.", details: {} } },
+          { status: 403 },
+        ),
+      ),
+    );
+    const err = await apiJson("/api/v1/boom").catch((e) => e as ApiError);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(403);
+    expect((err as ApiError).code).toBe("permission_denied");
+    expect((err as ApiError).message).toBe("You do not have permission.");
+  });
+});
