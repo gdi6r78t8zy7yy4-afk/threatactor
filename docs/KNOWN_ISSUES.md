@@ -41,3 +41,13 @@ P1-07 (CI/maintenance tooling) or Phase 7 ops hardening.
 
 ## KI-006 — users.updated_at not auto-maintained (Minor, Open)
 No DB trigger; application layer must set it on update (Phase 2 service discipline).
+
+## KI-007 — refresh rate limiter keyed on socket IP (Minor, Open)
+P1-04 limits /auth/refresh per request.client.host. Behind proxies this is the LB address and
+behind NAT many users share one key; needs proxy-aware client-IP resolution with a trusted
+X-Forwarded-For hop count — schedule with ops hardening (Phase 7) or earlier if we front the API.
+
+## KI-008 — api_token.created/revoked audit rows written but not test-asserted (Minor, Open)
+Code path exercised by bearer-token tests; explicit audit-row assertions to be added when P1-05
+authz work touches these endpoints. Deep (>2-level) refresh-family lineage revoke is proven via
+direct SQL probe but only single-level in unit tests — extend with the authz suite.

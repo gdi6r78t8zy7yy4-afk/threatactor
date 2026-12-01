@@ -27,7 +27,7 @@ from app.core.errors import AuthenticationError, NotFoundError
 
 ISSUER = "cti-api"
 AUDIENCE = "cti"
-ACCESS_TOKEN_PREFIX = "cti_"
+ACCESS_TOKEN_PREFIX = "cti_"  # nosec B105 — bearer-token discriminator, not a credential
 
 _ph = PasswordHasher()  # argon2id defaults (time=3, memory=64MiB, parallelism=4)
 
