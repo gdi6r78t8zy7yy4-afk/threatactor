@@ -27,6 +27,8 @@ services:
     restart: "no"
 
   api:
+    # QA8-4: distinct default image tag under the test overlay so CI never shares/reuses :dev.
+    image: threatactors-backend:${CTI_IMAGE_TAG:-test}
     environment:
       ENVIRONMENT: test
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
@@ -35,6 +37,7 @@ services:
     restart: "no"
 
   worker:
+    image: threatactors-backend:${CTI_IMAGE_TAG:-test}
     environment:
       ENVIRONMENT: test
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
