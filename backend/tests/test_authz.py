@@ -218,9 +218,17 @@ async def test_denied_authorisation_attempt_is_audited(app) -> None:  # type: ig
     ) == 403
 
     rows = await _sql_async(
-        "SELECT actor_user_id, action FROM audit_log WHERE action='authz.denied'"
+        "SELECT actor_user_id, action, target_type, target_id, request_id, created_at "
+        "FROM audit_log WHERE action='authz.denied'"
     )
     assert rows and len(rows) >= 1  # type: ignore[arg-type]
+    row = rows[0]  # type: ignore[index]
+    # Criterion 5 fields: actor id, action, target, request id, timestamp — all populated.
+    assert row["actor_user_id"] is not None
+    assert row["action"] == "authz.denied"
+    assert row["target_type"] and row["target_id"], dict(row)
+    assert row["request_id"], f"denial audit missing request id: {dict(row)}"
+    assert row["created_at"] is not None
 
 
 # --------------------------------------------------------------------------- append-only audit

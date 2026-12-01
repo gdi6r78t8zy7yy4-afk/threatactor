@@ -51,3 +51,10 @@ X-Forwarded-For hop count — schedule with ops hardening (Phase 7) or earlier i
 Code path exercised by bearer-token tests; explicit audit-row assertions to be added when P1-05
 authz work touches these endpoints. Deep (>2-level) refresh-family lineage revoke is proven via
 direct SQL probe but only single-level in unit tests — extend with the authz suite.
+
+## KI-009 — TLP filter is a library contract until Phase 2 entities land (Minor, Open)
+app/core/tlp.py is the named fail-closed enforcement point and is unit-tested with fixture data,
+but no domain read/export paths exist yet to wrap. When Phase 2 repositories arrive they must return
+results through filter_by_clearance; P1-07 CI static check must flag service read functions returning
+records without it. Authz manifest likewise covers only the current 8 auth-surface routes — new
+routes land as TBD and fail until declared (generator preserves existing expectations).
