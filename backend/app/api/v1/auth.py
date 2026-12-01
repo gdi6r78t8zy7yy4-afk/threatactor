@@ -77,6 +77,22 @@ async def _enforce_login_rate_limit(redis: Redis, email: str, settings: Settings
         raise RateLimitedError()
 
 
+def _refresh_rl_key(request: Request) -> str:
+    ip = request.client.host if request.client else "unknown"
+    return f"refresh:rl:{ip}"
+
+
+async def _enforce_refresh_rate_limit(request: Request, redis: Redis, settings: Settings) -> None:
+    """Refresh tokens are high-entropy, but repeated invalid presentations are a theft signal —
+    limit per client IP (criterion 8: auth endpoints plural)."""
+    key = _refresh_rl_key(request)
+    count = await redis.incr(key)
+    if count == 1:
+        await redis.expire(key, settings.login_rate_limit_window_seconds)
+    if count > settings.login_rate_limit_attempts:
+        raise RateLimitedError()
+
+
 @router.post("/login", response_model=MeResponse)
 async def login(
     body: LoginRequest,
@@ -122,8 +138,11 @@ async def refresh(
     request: Request,
     response: Response,
     engine: AsyncEngine = Depends(get_engine),
+    redis: Redis = Depends(get_redis),
     settings: Settings = Depends(get_settings_dep),
 ) -> MeResponse:
+    await _enforce_refresh_rate_limit(request, redis, settings)
+
     presented = request.cookies.get(REFRESH_COOKIE)
     if not presented:
         raise AuthenticationError("Missing refresh token.")
@@ -143,6 +162,7 @@ async def refresh(
         raise AuthenticationError("Invalid refresh token.")
 
     access, ttl = auth_service.mint_access_token(dict(row), settings)
+    await redis.delete(_refresh_rl_key(request))  # successful rotation resets the IP counter
     _set_session_cookies(
         response, access=access, access_ttl=ttl, refresh=new_refresh, csrf=None, settings=settings
     )

@@ -141,8 +141,9 @@ def _clear_rate_limits() -> None:
 
     r = redis_sync.from_url(REDIS_URL, decode_responses=True)
     try:
-        for key in r.scan_iter("login:rl:*"):
-            r.delete(key)
+        for pattern in ("login:rl:*", "refresh:rl:*"):
+            for key in r.scan_iter(pattern):
+                r.delete(key)
     finally:
         r.close()
 
@@ -398,3 +399,13 @@ async def test_login_failure_bodies_are_byte_identical(client: AsyncClient) -> N
     b = await _login(client, email="admin@acme.example", password="wrong-password-1")
     assert a.status_code == b.status_code == 401
     assert a.content == b.content
+
+
+async def test_refresh_endpoint_is_rate_limited(client: AsyncClient) -> None:
+    """Criterion 8 covers auth endpoints plural — brute-forced invalid refresh tokens → 429."""
+    codes = []
+    for i in range(10):
+        r = await client.post("/api/v1/auth/refresh", cookies={"refresh_token": f"guess-{i}"})
+        codes.append(r.status_code)
+    assert 429 not in codes[:5], f"limit tripped too early: {codes}"
+    assert codes[-1] == 429 and r.json()["error"]["code"] == "rate_limited", codes
