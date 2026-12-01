@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import asyncpg
@@ -53,7 +53,9 @@ def run_alembic(*args: str, db: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def fresh_database(db: str) -> Iterator[str]:
+def fresh_database(
+    db: str, seed: Callable[[str], None] | None = None
+) -> Iterator[str]:
     """Module-scoped fixture body: recreate `db`, migrate to head, yield, drop."""
     import asyncio
 
@@ -79,6 +81,8 @@ def fresh_database(db: str) -> Iterator[str]:
     asyncio.run(create())
     up = run_alembic("upgrade", "head", db=db)
     assert up.returncode == 0, f"migrate failed: {up.stderr}"
+    if seed is not None:
+        seed(db)
     yield db
     asyncio.run(drop())
 

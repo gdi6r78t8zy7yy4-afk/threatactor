@@ -1,0 +1,10 @@
+{
+  "GET /api/v1/healthz": {"unauth": "public", "reader": "public", "analyst": "public", "admin": "public"},
+  "GET /api/v1/readyz": {"unauth": "public", "reader": "public", "analyst": "public", "admin": "public"},
+  "POST /api/v1/auth/login": {"unauth": "public", "reader": "public", "analyst": "public", "admin": "public"},
+  "POST /api/v1/auth/refresh": {"unauth": "public", "reader": "public", "analyst": "public", "admin": "public"},
+  "POST /api/v1/auth/logout": {"unauth": "deny_401", "reader": "allowed", "analyst": "allowed", "admin": "allowed"},
+  "GET /api/v1/auth/me": {"unauth": "deny_401", "reader": "allowed", "analyst": "allowed", "admin": "allowed"},
+  "POST /api/v1/api-tokens": {"unauth": "deny_401", "reader": "deny_403", "analyst": "deny_403", "admin": "allowed"},
+  "DELETE /api/v1/api-tokens/{token_id}": {"unauth": "deny_401", "reader": "deny_403", "analyst": "deny_403", "admin": "allowed"}
+}

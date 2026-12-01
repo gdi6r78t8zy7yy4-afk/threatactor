@@ -46,6 +46,9 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "T201"]
 [tool.ruff.lint.per-file-ignores]
 # FastAPI's dependency-injection idiom requires Depends()/Header() calls in argument defaults.
 "app/api/**" = ["B008"]
+# CLI and ops scripts print to stdout by design — that is their interface contract.
+"app/cli.py" = ["T201"]
+"scripts/**" = ["T201"]
 
 [tool.mypy]
 strict = true

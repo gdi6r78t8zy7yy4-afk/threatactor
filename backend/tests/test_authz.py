@@ -21,9 +21,8 @@ from pathlib import Path
 import asyncpg
 import pytest
 from asgi_lifespan import LifespanManager
-from httpx import ASGITransport, AsyncClient
-
 from db_utils import dsn, env_file_value, fresh_database, pg_params, seed_users
+from httpx import ASGITransport, AsyncClient
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 TEST_DB = "threatactors_authz_test"
@@ -38,7 +37,7 @@ USERS: list[tuple[str, str, str, str]] = [
 ROLE_PASSWORD = {email.split("@")[0].removeprefix("matrix-"): pw for email, pw, _, _ in USERS}
 
 
-def _sql(*stmts: str) -> object:
+async def _sql_async(*stmts: str) -> object:
     async def run() -> object:
         conn = await asyncpg.connect(**pg_params(TEST_DB))  # type: ignore[arg-type]
         try:
@@ -49,13 +48,16 @@ def _sql(*stmts: str) -> object:
         finally:
             await conn.close()
 
-    return asyncio.run(run())
+    return await run()
+
+
+def _sql(*stmts: str) -> object:
+    return asyncio.run(_sql_async(*stmts))
 
 
 @pytest.fixture(scope="module")
 def authz_db() -> Iterator[str]:
-    yield from fresh_database(TEST_DB)
-    seed_users(TEST_DB, USERS)
+    yield from fresh_database(TEST_DB, seed=lambda d: seed_users(d, USERS))
 
 
 @pytest.fixture(autouse=True)
@@ -152,7 +154,6 @@ async def _session_for(app, role: str) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def app_client(app):  # type: ignore[no-untyped-def]
-    from httpx import AsyncClient
 
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://authz.test")
 
@@ -216,7 +217,9 @@ async def test_denied_authorisation_attempt_is_audited(app) -> None:  # type: ig
         app, "POST /api/v1/api-tokens", cookies=cookies, headers=headers
     ) == 403
 
-    rows = _sql("SELECT actor_user_id, action FROM audit_log WHERE action='authz.denied'")
+    rows = await _sql_async(
+        "SELECT actor_user_id, action FROM audit_log WHERE action='authz.denied'"
+    )
     assert rows and len(rows) >= 1  # type: ignore[arg-type]
 
 

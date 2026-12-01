@@ -176,15 +176,14 @@ async def refresh(
     )
 
 
-@router.post(
-    "/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_csrf)]
-)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
     request: Request,
     response: Response,
     principal: dict[str, Any] = Depends(get_current_principal),
     engine: AsyncEngine = Depends(get_engine),
 ) -> None:
+    require_csrf(request)  # after principal resolution so unauthenticated callers get 401
     presented = request.cookies.get(REFRESH_COOKIE)
     if presented:
         await auth_service.revoke_refresh_token(engine, presented)

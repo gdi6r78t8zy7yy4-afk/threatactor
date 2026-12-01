@@ -7,8 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.api.deps import get_current_principal, get_engine, require_csrf
-from app.core.errors import PermissionDeniedError
+from app.api.deps import get_current_principal, get_engine, require_csrf, require_roles
 from app.schemas.auth import ApiTokenCreate, ApiTokenCreated
 from app.services import auth_service
 
@@ -19,19 +18,13 @@ router = APIRouter(
 )
 
 
-def _require_admin(principal: dict[str, Any]) -> None:
-    if principal["role"] != "admin":
-        raise PermissionDeniedError()
-
-
 @router.post("", response_model=ApiTokenCreated, status_code=status.HTTP_201_CREATED)
 async def create_api_token(
     body: ApiTokenCreate,
     request: Request,
-    principal: dict[str, Any] = Depends(get_current_principal),
+    principal: dict[str, Any] = Depends(require_roles("admin")),
     engine: AsyncEngine = Depends(get_engine),
 ) -> ApiTokenCreated:
-    _require_admin(principal)
     token_id, plaintext = await auth_service.issue_api_token(
         engine, body.name, body.scopes, principal["user_id"]
     )
@@ -47,10 +40,9 @@ async def create_api_token(
 async def delete_api_token(
     token_id: str,
     request: Request,
-    principal: dict[str, Any] = Depends(get_current_principal),
+    principal: dict[str, Any] = Depends(require_roles("admin")),
     engine: AsyncEngine = Depends(get_engine),
 ) -> None:
-    _require_admin(principal)
     await auth_service.revoke_api_token(engine, token_id)
     await auth_service.audit(
         engine, "api_token.revoked", actor_user_id=principal["user_id"],

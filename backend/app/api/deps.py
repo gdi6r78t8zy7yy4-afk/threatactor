@@ -9,12 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import Request
+from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings, get_settings
-from app.core.errors import AuthenticationError, CsrfError
+from app.core.errors import AuthenticationError, CsrfError, PermissionDeniedError
 from app.services import auth_service
 
 ACCESS_COOKIE = "access_token"
@@ -97,3 +97,28 @@ def secrets_equal(a: str, b: str) -> bool:
     import hmac
 
     return hmac.compare_digest(a.encode(), b.encode())
+
+
+def require_roles(*roles: str):  # type: ignore[no-untyped-def]
+    """Route dependency factory: principal must hold one of `roles`.
+
+    Denials are audited at the authorisation layer (criterion 5 — denied attempts logged with
+    actor, action, target, request id) before PermissionDeniedError propagates.
+    """
+
+    async def _dep(
+        request: Request,
+        principal: dict[str, Any] = Depends(get_current_principal),
+    ) -> dict[str, Any]:
+        if principal["role"] not in roles:
+            engine: AsyncEngine = request.app.state.db_engine
+            await auth_service.audit(
+                engine, "authz.denied", actor_user_id=principal["user_id"],
+                target_type=request.method, target_id=str(request.url.path),
+                details={"required_roles": list(roles)},
+                request_id=request.scope.get("request_id"),
+            )
+            raise PermissionDeniedError()
+        return principal
+
+    return _dep
