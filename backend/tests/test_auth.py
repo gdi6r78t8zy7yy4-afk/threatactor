@@ -330,3 +330,71 @@ async def test_auth_events_are_audited(client: AsyncClient) -> None:
     )
     actions = {r["action"] for r in rows}  # type: ignore[union-attr]
     assert {"auth.login_failed", "auth.login_success", "auth.refresh_rotated"} <= actions
+
+
+async def test_secure_flag_set_under_production_config(
+    monkeypatch: pytest.MonkeyPatch, auth_db: str
+) -> None:
+    """Production config must mark session cookies Secure (ADR-009)."""
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    get_settings.cache_clear()
+    try:
+        from app.main import create_app
+
+        app = create_app()
+        async with LifespanManager(app), AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="https://auth.test",
+        ) as ac:
+            resp = await _login(ac)
+            assert resp.status_code == 200, resp.text
+            for raw in resp.headers.get_list("set-cookie"):
+                if raw.startswith(("access_token=", "refresh_token=", "csrf_token=")):
+                    assert "Secure" in raw, f"missing Secure flag: {raw}"
+    finally:
+        monkeypatch.setenv("ENVIRONMENT", "test")
+        get_settings.cache_clear()
+
+
+async def test_invalid_bearer_does_not_downgrade_to_cookie(client: AsyncClient) -> None:
+    """A presented-but-invalid bearer token must NOT fall back to cookie auth (no downgrade)."""
+    login = await _login(client)
+    jar = _cookies(login)
+    resp = await client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": "Bearer not-a-valid-token"},
+        cookies={"access_token": jar["access_token"]},  # valid cookie present, must be ignored
+    )
+    assert resp.status_code == 401
+
+
+async def test_refresh_reuse_and_logout_are_audited(client: AsyncClient) -> None:
+    """Reuse detection and logout each emit their own audit_log action."""
+    login = await _login(client)
+    jar = _cookies(login)
+    r1 = await client.post("/api/v1/auth/refresh", cookies={"refresh_token": jar["refresh_token"]})
+    jar2 = _cookies(r1)
+    # Replay the rotated-out token → reuse detection event.
+    await client.post("/api/v1/auth/refresh", cookies={"refresh_token": jar["refresh_token"]})
+    # Logout with the live session → logout event. CSRF cookie persists from login (refresh
+    # rotates access+refresh only), so reuse the login jar's csrf value.
+    await client.post(
+        "/api/v1/auth/logout",
+        cookies={"access_token": jar2["access_token"], "csrf_token": jar["csrf_token"]},
+        headers={"X-CSRF-Token": jar["csrf_token"]},
+    )
+
+    rows = await _sql("SELECT action FROM audit_log WHERE action LIKE 'auth.%'")
+    actions = {r["action"] for r in rows}  # type: ignore[union-attr]
+    assert "auth.refresh_reuse_detected" in actions, f"missing reuse event; got {actions}"
+    assert "auth.logout" in actions, f"missing logout event; got {actions}"
+
+
+async def test_login_failure_bodies_are_byte_identical(client: AsyncClient) -> None:
+    """Unknown user and wrong password must be byte-for-byte identical (no enumeration)."""
+    a = await _login(client, email="ghost2@acme.example", password="whatever-1!")
+    b = await _login(client, email="admin@acme.example", password="wrong-password-1")
+    assert a.status_code == b.status_code == 401
+    assert a.content == b.content

@@ -176,6 +176,11 @@ async def rotate_refresh_token(
         # would roll the revocation back (found by test_refresh_rotation_and_replay...).
         async with engine.begin() as conn:
             await conn.execute(_REVOKE_LINEAGE, {"fid": fam["id"]})
+        # Audited separately so analysts can trace token-theft attempts (criterion 10).
+        await audit(
+            engine, "auth.refresh_reuse_detected", actor_user_id=str(fam["user_id"]),
+            target_type="refresh_token_family", target_id=str(fam["id"]),
+        )
         raise AuthenticationError("Invalid refresh token.")
 
     new_token = secrets.token_urlsafe(32)
