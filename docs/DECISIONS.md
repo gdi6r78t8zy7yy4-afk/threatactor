@@ -12,6 +12,14 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-013 — Inline single-threaded execution; subagents retired
+**Status:** Accepted (2026-12-01) · source: user directive
+**Context:** Repeated concurrent LM Studio sessions despite delegation discipline (child + parent activity, background title/compaction requests on the same local server). User directive: no subagents, no parallel tasks; single-threaded work with skills loaded inline.
+**Decision:** All implementation, QA/security review and PM acceptance are performed inline in the primary session. One tool call per message. Formerly independent gates become documented self-review passes (honest labeling required). Agent definitions remain as role documentation only. Failure handling unchanged: +15-min automation timer, reduced-context continuation.
+**Consequences:** Loss of reviewer independence — mitigated by explicit self-review checklists against acceptance criteria and re-running all evidence commands; slower wall-clock but stable model server. ADR-004/ADR-008 delegation mechanics superseded for execution (backoff policy retained).
+
+---
+
 ## ADR-011 — Graph query budget and truncation contract
 **Status:** Accepted (2026-11-30) · source: R2-C4, R4
 **Context:** Uncapped recursive CTEs + DOM graph rendering risk silently truncated graphs; analysts would read missing edges as absent relationships.

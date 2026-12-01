@@ -8,25 +8,19 @@ Read this file before doing any work in this repository. All agents follow it.
 
 ## 1. Execution policy (non-negotiable)
 
-- **ONE subagent at a time.** The local LM Studio model cannot handle concurrent agent
-  sessions. Never launch two subagents simultaneously, even for independent tasks.
-- Sequence: delegate one task → wait for the idle report → inspect the actual diff and
-  test output yourself → integrate → only then start the next subagent.
-- **HARD GUARDRAIL — exactly one LLM session at any instant, enforced by EVERY agent.** After
-  launching a subagent, the parent ends its turn immediately. Zero tool calls of any kind (no
-  sleeps, no polls, no placeholder questions, no status pings) until its idle report arrives —
-  every orchestrator generation is itself an LM Studio request and two concurrent sessions fail
-  the model server. Subagents inherit this rule absolutely: no agent may spawn or run more than
-  one LLM session at a time; delegation, if ever permitted, is strictly sequential (launch →
-  wait for completion → integrate → next).
-- **On any LLM failure** (context exceeded, 500s, stream errors): stop all work; schedule a
-  one-shot automation timer +15 minutes; when it fires, **continue autonomously without asking
-  permission**, retrying with a reduced-context brief (exact sections to read, output capped
-  ~80 lines). If it fails again: another 15-minute backoff. Never hammer-retry immediately.
-- Subagents inherit the session model. **Never set `model:` in agent files or override
-  the LM Studio configuration.**
-- Keep subagent prompts small, focused and self-contained. Do not paste whole documents
-  into a brief; point to file paths instead.
+- **NO SUBAGENTS (user directive, 2026-12-01).** All work — implementation, QA/security review,
+  PM acceptance — is performed inline in the primary session, single-threaded. Role agents under
+  `.opencode/agents/` remain as documentation of responsibilities; skills are loaded into this
+  session and applied directly instead of delegating to role sessions. Reviews that were formerly
+  independent (QA, PM) become explicit self-review passes — record them honestly in TASKS.md as
+  self-reviewed; never present a self-check as an independent verification.
+- **One tool call per message, always.** Never batch parallel tool calls — concurrent dispatch
+  has been observed as concurrent LM Studio load. Sequential single calls only. Consolidate
+  deterministic work into one larger shell command rather than several small ones.
+- **Context discipline (local model).** Load only the skills relevant to the current task; keep
+  file reads scoped with offset/limit or grep; produce concise outputs. On any LLM failure: stop,
+  schedule a +15-minute automation timer, continue autonomously when it fires with reduced context.
+- **Never set `model:` in agent files or override LM Studio configuration.**
 
 ## 2. Test-driven development (non-negotiable)
 
