@@ -13,6 +13,9 @@ dependencies = [
     "alembic==1.20.1",
     "redis==8.2.0",
     "arq==0.28.0",
+    "argon2-cffi>=25.1.0",
+    "pyjwt>=2.15.1",
+    "email-validator>=2.4.0",
 ]
 
 [tool.uv]
@@ -39,6 +42,10 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "T201"]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's dependency-injection idiom requires Depends()/Header() calls in argument defaults.
+"app/api/**" = ["B008"]
 
 [tool.mypy]
 strict = true

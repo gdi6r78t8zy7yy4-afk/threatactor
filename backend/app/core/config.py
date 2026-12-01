@@ -16,7 +16,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 #: Environment variables that must be present for startup to proceed.
-REQUIRED_VARS: tuple[str, ...] = ("DATABASE_URL", "REDIS_URL")
+REQUIRED_VARS: tuple[str, ...] = ("DATABASE_URL", "REDIS_URL", "JWT_SECRET")
 
 
 class ConfigurationError(RuntimeError):
@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     # Required — startup fails listing these names when absent.
     database_url: str
     redis_url: str
+
+    jwt_secret: str = Field(min_length=32)
+    access_token_ttl_seconds: int = Field(default=900, ge=60, le=3600)  # ADR-009: 15 min
+    refresh_token_ttl_days: int = Field(default=14, ge=1, le=90)
+    login_rate_limit_attempts: int = Field(default=5, ge=1, le=100)
+    login_rate_limit_window_seconds: int = Field(default=60, ge=5, le=3600)
 
     health_check_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     cors_origins: list[str] = []

@@ -15,6 +15,7 @@ os.environ.setdefault(
     "DATABASE_URL", "postgresql+asyncpg://scaffold:scaffold@127.0.0.1:59999/scaffold_test"
 )
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:59999/0")
+os.environ.setdefault("JWT_SECRET", "s" * 64)  # synthetic scaffold secret
 
 import pytest  # noqa: E402
 from asgi_lifespan import LifespanManager  # noqa: E402

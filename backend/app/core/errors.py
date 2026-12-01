@@ -22,6 +22,7 @@ class ErrorCode(StrEnum):
     EXTERNAL_SERVICE_ERROR = "external_service_error"
     SERVICE_UNAVAILABLE = "service_unavailable"
     RATE_LIMITED = "rate_limited"
+    CSRF_MISSING = "csrf_missing"
     INTERNAL_ERROR = "internal_error"
 
 
@@ -76,3 +77,17 @@ class ServiceUnavailableError(AppError):
     code = ErrorCode.SERVICE_UNAVAILABLE
     status_code = 503
     default_message = "This service is temporarily unavailable."
+
+
+class RateLimitedError(AppError):
+    code = ErrorCode.RATE_LIMITED
+    status_code = 429
+    default_message = "Too many requests. Slow down."
+
+
+class CsrfError(AppError):
+    """Cookie-authenticated state-changing request without a valid CSRF header (ADR-009)."""
+
+    code = ErrorCode.CSRF_MISSING
+    status_code = 403
+    default_message = "Missing or invalid X-CSRF-Token header."

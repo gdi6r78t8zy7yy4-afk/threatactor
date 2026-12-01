@@ -12,19 +12,19 @@ import asyncio
 import os
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import asyncpg
 import jwt as pyjwt
 import pytest
+from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_ROOT.parent
 TEST_DB = "threatactors_auth_test"
-JWT_SECRET = "test-secret-p1-04"
+JWT_SECRET = "test-secret-p1-04-" + "x" * 32
 
 
 def _env_file_value(name: str) -> str:
@@ -53,7 +53,7 @@ REDIS_URL = (
 )
 
 
-def _sql(*stmts: str) -> object:
+async def _sql(*stmts: str) -> object:
     async def run() -> object:
         conn = await asyncpg.connect(**_pg_params(TEST_DB))  # type: ignore[arg-type]
         try:
@@ -64,7 +64,7 @@ def _sql(*stmts: str) -> object:
         finally:
             await conn.close()
 
-    return asyncio.run(run())
+    return await run()
 
 
 @pytest.fixture(scope="module")
@@ -113,11 +113,16 @@ def auth_db() -> Iterator[str]:
 
 
 SEED_SCRIPT = """
-import asyncio
+import asyncio, os
+from sqlalchemy.ext.asyncio import create_async_engine
 from app.services.auth_service import create_user
 async def main():
-    await create_user("admin@acme.example", "Adm1n-S3cret!", role="admin", clearance="GREEN")
-    await create_user("analyst@acme.example", "Anal1st-S3cret!", role="analyst", clearance="AMBER")
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    await create_user(
+        engine, "admin@acme.example", "Adm1n-S3cret!", role="admin", clearance="GREEN")
+    await create_user(
+        engine, "analyst@acme.example", "Anal1st-S3cret!", role="analyst", clearance="AMBER")
+    await engine.dispose()
 asyncio.run(main())
 """
 
@@ -129,13 +134,27 @@ def _auth_env(monkeypatch: pytest.MonkeyPatch, auth_db: str) -> None:
     monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
 
 
+@pytest.fixture(autouse=True)
+def _clear_rate_limits() -> None:
+    """Per-test isolation of the Redis login-rate counter (db 15 only)."""
+    import redis as redis_sync
+
+    r = redis_sync.from_url(REDIS_URL, decode_responses=True)
+    try:
+        for key in r.scan_iter("login:rl:*"):
+            r.delete(key)
+    finally:
+        r.close()
+
+
 @pytest.fixture
-async def client() -> AsyncClient:  # type: ignore[return]
+async def client(_auth_env: None) -> AsyncClient:  # type: ignore[return]
     from app.main import create_app
 
     app = create_app()
-    transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://auth.test") as ac:
+    async with LifespanManager(app), AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://auth.test"
+    ) as ac:
         yield ac
 
 
@@ -159,21 +178,24 @@ async def test_login_sets_httponly_cookie_with_15min_access_ttl(client: AsyncCli
     assert resp.status_code == 200, resp.text
     raw_cookies = resp.headers.get_list("set-cookie")
     access_raw = next(c for c in raw_cookies if c.startswith("access_token="))
-    assert "HttpOnly" in access_raw and "SameSite=strict" in access_raw.lower()
+    assert "HttpOnly" in access_raw and "samesite=strict" in access_raw.lower()
     refresh_raw = next(c for c in raw_cookies if c.startswith("refresh_token="))
     assert "HttpOnly" in refresh_raw
     csrf_raw = next(c for c in raw_cookies if c.startswith("csrf_token="))
     assert "HttpOnly" not in csrf_raw  # readable by the SPA on purpose (double-submit)
 
     jar = _cookies(resp)
-    claims = pyjwt.decode(jar["access_token"], JWT_SECRET, algorithms=["HS256"])
+    claims = pyjwt.decode(
+        jar["access_token"], JWT_SECRET, algorithms=["HS256"], audience="cti",
+        issuer="cti-api",
+    )
     assert claims["exp"] - claims["iat"] == 15 * 60
     assert claims["role"] == "admin" and claims["clearance_tlp"] == "GREEN"
 
 
 async def test_passwords_hashed_with_argon2(client: AsyncClient) -> None:
     await _login(client, email="analyst@acme.example")
-    rows = _sql("SELECT password_hash FROM users WHERE email='admin@acme.example'")
+    rows = await _sql("SELECT password_hash FROM users WHERE email='admin@acme.example'")
     assert str(rows[0]["password_hash"]).startswith("$argon2")  # type: ignore[index]
 
 
@@ -290,7 +312,9 @@ async def test_login_rate_limit_shared_across_workers(client: AsyncClient) -> No
 
     # Second worker process equivalent: fresh app instance, same Redis.
     app2 = create_app()
-    async with AsyncClient(transport=ASGITransport(app=app2), base_url="http://auth2.test") as c2:
+    async with LifespanManager(app2), AsyncClient(
+        transport=ASGITransport(app=app2), base_url="http://auth2.test"
+    ) as c2:
         r2 = await _login(c2, email="admin@acme.example", password="wrong-10-password")
     assert r2.status_code == 429 and r2.json()["error"]["code"] == "rate_limited"
 
@@ -301,7 +325,7 @@ async def test_auth_events_are_audited(client: AsyncClient) -> None:
     jar = _cookies(ok)
     await client.post("/api/v1/auth/refresh", cookies={"refresh_token": jar["refresh_token"]})
 
-    rows = _sql(
+    rows = await _sql(
         "SELECT action FROM audit_log WHERE action LIKE 'auth.%' ORDER BY created_at"
     )
     actions = {r["action"] for r in rows}  # type: ignore[union-attr]
