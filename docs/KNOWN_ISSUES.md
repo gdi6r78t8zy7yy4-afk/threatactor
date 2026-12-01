@@ -28,3 +28,16 @@ the worker service (or split a WorkerSettings config that omits it).
 
 ## History
 - 2026-11-30 File created (P1-01 QA review).
+
+## KI-004 — Relationship rule-cap CHECK deferred to Phase 4 (Minor, Open)
+P1-03 baseline has no relationship table yet; the schema-level "rule-created rows capped at
+suspected" CHECK (ARCHITECTURE §4) lands with that table. CHECK-constraint test pattern is
+established now via ck_api_tokens_expiry_after_creation — Phase 4 must reuse it.
+
+## KI-005 — audit_log partition window expires 2027-12 (Minor, Open)
+Baseline pre-creates monthly partitions through 2027-12; afterwards rows fall to the DEFAULT
+partition (no data loss, degraded pruning). Needs a recurring extension job — schedule with
+P1-07 (CI/maintenance tooling) or Phase 7 ops hardening.
+
+## KI-006 — users.updated_at not auto-maintained (Minor, Open)
+No DB trigger; application layer must set it on update (Phase 2 service discipline).
