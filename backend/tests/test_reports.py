@@ -218,3 +218,88 @@ async def test_redraft_authority_is_author_or_admin(rep_db: str, app) -> None:  
             f"/api/v1/reports/{rid}/redraft", cookies=author_cookies, headers=author_hdrs
         )
         assert own.status_code == 200
+
+
+# --------------------------------------------------------------------------- references (P6-02)
+
+
+async def _seed_ref_entities(db: str) -> dict[str, str]:
+    src = await _sql(db, "INSERT INTO source (publisher, kind) VALUES ('RefPub','osint') RETURNING id")
+    ev = await _sql(
+        db, "INSERT INTO evidence (summary, source_id) VALUES ('EvOne', $1) RETURNING id", str(src[0]["id"])
+    )
+    actor = await _sql(db, "INSERT INTO threat_actor (name) VALUES ('Ref Actor') RETURNING id")
+    peer = await _sql(db, "INSERT INTO threat_actor (name) VALUES ('Ref Peer') RETURNING id")
+    camp = await _sql(db, "INSERT INTO campaign (name) VALUES ('Ref Campaign') RETURNING id")
+    ass = await _sql(
+        db,
+        "INSERT INTO assessment (actor_id, statement, rationale, confidence, weights_version)"
+        " VALUES ($1,'Assess One','because','probable',1) RETURNING id",
+        str(actor[0]["id"]),
+    )
+    et = await _sql(db, "SELECT id FROM edge_type_registry WHERE slug='shares-infrastructure'")
+    rel = await _sql(
+        db,
+        "INSERT INTO relationship (src_type, src_id, dst_type, dst_id, edge_type_id,"
+        " confidence, review_state, created_by) VALUES ('threat_actor',$1,'threat_actor',"
+        "$2,$3,'assessed','accepted','manual') RETURNING id",
+        str(actor[0]["id"]), str(peer[0]["id"]), str(et[0]["id"]),
+    )
+    return {
+        "evidence": str(ev[0]["id"]), "threat_actor": str(actor[0]["id"]),
+        "campaign": str(camp[0]["id"]), "assessment": str(ass[0]["id"]),
+        "relationship": str(rel[0]["id"]),
+    }
+
+
+async def test_section_references_validated_and_resolved(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    ids = await _seed_ref_entities(rep_db)
+    cookies, hdrs = await _login(app, "analyst")
+
+    body = _body(title="Referenced Report")
+    body["sections"][0]["references"] = [
+        {"entity_type": t, "entity_id": v} for t, v in ids.items()
+    ]
+
+    async with _client(app) as ac:
+        created = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=body)
+        assert created.status_code == 201, created.text
+        rid = created.json()["id"]
+
+        detail = (await ac.get(f"/api/v1/reports/{rid}", cookies=cookies)).json()
+        refs = {r["entity_type"]: r for r in detail["sections"][0]["references"]}
+        assert set(refs) == set(ids)
+        assert refs["threat_actor"]["label"] == "Ref Actor"  # resolved read-time, not stored
+        assert refs["evidence"]["label"] == "EvOne"
+        assert refs["campaign"]["label"] == "Ref Campaign"
+        assert "Assess One" in refs["assessment"]["label"]
+        assert "shares-infrastructure" in refs["relationship"]["label"]
+
+    # Renaming the actor must show through — labels are never frozen into the report.
+    await _sql(rep_db, "UPDATE threat_actor SET name = 'Renamed Actor' WHERE id = $1", ids["threat_actor"])
+    async with _client(app) as ac:
+        detail2 = (await ac.get(f"/api/v1/reports/{rid}", cookies=cookies)).json()
+        refs2 = {r["entity_type"]: r for r in detail2["sections"][0]["references"]}
+        assert refs2["threat_actor"]["label"] == "Renamed Actor"
+
+
+async def test_dangling_reference_rejected_naming_offender(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    cookies, hdrs = await _login(app, "analyst")
+    ghost = uuid4()
+
+    body = _body(title="Dangling Report")
+    body["sections"][0]["references"] = [{"entity_type": "threat_actor", "entity_id": str(ghost)}]
+
+    async with _client(app) as ac:
+        r = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=body)
+        assert r.status_code == 422
+        text = r.text.lower()
+        assert "threat_actor" in text and str(ghost).lower() in text
+
+        # Unknown entity_type vocabulary is rejected at the boundary too.
+        bad_kind = _body(title="Bad Ref Kind")
+        bad_kind["sections"][0]["references"] = [
+            {"entity_type": "spaceship", "entity_id": str(uuid4())}
+        ]
+        r2 = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=bad_kind)
+        assert r2.status_code == 422
