@@ -61,6 +61,11 @@ python_version = "3.13"
 files = ["app"]
 plugins = ["pydantic.mypy"]
 
+# defusedxml ships no stubs and none exist on PyPI; the two functions we use are trivially typed.
+[[tool.mypy.overrides]]
+module = "defusedxml.*"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
