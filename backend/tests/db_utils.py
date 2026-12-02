@@ -21,7 +21,7 @@ REPO_ROOT = BACKEND_ROOT.parent
 def env_file_value(name: str) -> str:
     # CI/containers set these directly; local dev falls back to the gitignored repo-root .env.
     from_env = os.environ.get(name)
-    if from_env:
+    if from_env is not None:  # empty string is a valid value (CI runs redis unauthenticated)
         return from_env
     for line in (REPO_ROOT / ".env").read_text().splitlines():
         if line.startswith(f"{name}="):

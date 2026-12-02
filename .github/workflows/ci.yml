@@ -18,11 +18,11 @@ env:
   POSTGRES_USER: cici
   POSTGRES_PASSWORD: ci-synthetic-pw-not-a-secret
   POSTGRES_PORT: "5432"
-  REDIS_PASSWORD: ci-synthetic-redis-not-a-secret
+  REDIS_PASSWORD: ""
   REDIS_PORT: "6379"
   JWT_SECRET: "0000000000000000000000000000000000000000000000000000000000000000"
   DATABASE_URL: postgresql+asyncpg://cici:ci-synthetic-pw-not-a-secret@127.0.0.1:5432/ci_app
-  REDIS_URL: redis://:ci-synthetic-redis-not-a-secret@127.0.0.1:6379/0
+  REDIS_URL: redis://127.0.0.1:6379/0
 
 jobs:
   lint:
@@ -115,8 +115,7 @@ jobs:
         env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
         ports: ["6379:6379"]
         options: >-
-          --requirepass ci-synthetic-redis-not-a-secret
-          --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
+          --health-cmd "redis-cli ping" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
@@ -145,8 +144,7 @@ jobs:
         env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
         ports: ["6379:6379"]
         options: >-
-          --requirepass ci-synthetic-redis-not-a-secret
-          --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
+          --health-cmd "redis-cli ping" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
@@ -179,8 +177,7 @@ jobs:
         env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
         ports: ["6379:6379"]
         options: >-
-          --requirepass ci-synthetic-redis-not-a-secret
-          --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
+          --health-cmd "redis-cli ping" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
