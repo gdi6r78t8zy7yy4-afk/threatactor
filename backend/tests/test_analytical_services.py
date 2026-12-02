@@ -17,7 +17,12 @@ from db_utils import dsn, fresh_database, pg_params, seed_users
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.errors import ConflictError, NotFoundError, ValidationError
-from app.services import campaign_service, relationship_service, technique_service
+from app.services import (
+    campaign_service,
+    correlation_service,
+    relationship_service,
+    technique_service,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -325,5 +330,59 @@ async def test_relationship_service_claim_and_list_filters(svc_db: str) -> None:
             engine, edge_slug="attributed-to-claim", review_state_filter="accepted"
         )
         assert all(UUID(str(r["id"])) != UUID(str(claim["id"])) for r in none["items"])
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- correlation
+
+
+async def test_correlation_scan_idempotency_and_suppression(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        camp_rows = await _sql(
+            svc_db, "INSERT INTO campaign (name) VALUES ('Corr Svc Camp') RETURNING id"
+        )
+        cid = str(camp_rows[0]["id"])
+        actor_ids: list[str] = []
+        for name in ("Corr Svc A", "Corr Svc B"):
+            rows = await _sql(
+                svc_db, "INSERT INTO threat_actor (name) VALUES ($1) RETURNING id", name
+            )
+            aid = str(rows[0]["id"])
+            actor_ids.append(aid)
+            await _sql(
+                svc_db, "INSERT INTO actor_campaign (campaign_id, actor_id) VALUES ($1,$2)",
+                cid, aid,
+            )
+
+        first = await correlation_service.scan(engine)
+        assert first["created"] >= 2
+        ids = {r["id"] for r in first["rules"]}
+        assert "same-campaign" in ids
+
+        second = await correlation_service.scan(engine)
+        assert second["created"] == 0
+        assert second["skipped_existing"] >= 2
+
+        # Suppress one minted edge via the relationship service, then rescan.
+        page = await relationship_service.list_relationships(
+            engine, dst_type="campaign", created_by_prefix="rule:"
+        )
+        mine = [r for r in page["items"] if str(r["dst_id"]) == cid]
+        assert len(mine) == 2
+        rid = UUID(str(mine[0]["id"]))
+        await relationship_service.review(engine, rid, "suppress", admin)
+
+        third = await correlation_service.scan(engine)
+        assert third["created"] == 0
+        assert third["skipped_suppressed"] >= 1
+
+        # rule_evidence is stored and readable through the service read path.
+        got = await relationship_service.get_one(engine, rid)
+        ev = got["rule_evidence"]
+        assert ev["rule_id"] == "same-campaign"
+        assert ev["inputs"]["campaign_name"] == "Corr Svc Camp"
 
     await _with_engine(svc_db, run)

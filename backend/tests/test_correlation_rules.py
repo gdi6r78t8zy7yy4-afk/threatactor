@@ -79,7 +79,15 @@ async def _sql(db: str, stmt: str, *args: Any) -> list[asyncpg.Record]:  # noqa:
         await conn.close()
 
 
-async def _seed_campaign_with_actors(db: str, camp_name: str, actor_names: list[str]) -> dict[str, Any]:
+def _jsonb(value: Any) -> dict[str, Any]:  # noqa: ANN401 — asyncpg hands JSONB back as text
+    import json
+
+    return json.loads(value) if isinstance(value, str) else value
+
+
+async def _seed_campaign_with_actors(
+    db: str, camp_name: str, actor_names: list[str]
+) -> dict[str, Any]:
     camp = await _sql(db, "INSERT INTO campaign (name) VALUES ($1) RETURNING id", camp_name)
     cid = str(camp[0]["id"])
     aids: list[str] = []
@@ -129,7 +137,7 @@ async def test_scan_mints_pending_capped_edges_with_rule_evidence(
         assert e["confidence"] == "suspected"
         assert e["review_state"] == "pending"
         assert e["created_by"] == "rule:same-campaign"
-        ev = e["rule_evidence"]
+        ev = _jsonb(e["rule_evidence"])
         assert ev["rule_id"] == "same-campaign" and "inputs" in ev
 
     audit = await _sql(corr_db, "SELECT action FROM audit_log WHERE action='correlation.scan'")

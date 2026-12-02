@@ -52,6 +52,7 @@ async def list_relationships(
     edge_type: str | None = Query(default=None),
     review_state: str | None = Query(default=None),
     confidence: str | None = Query(default=None),
+    created_by_prefix: str | None = Query(default=None, max_length=100),
     limit: int = Query(default=100, ge=1, le=500),
     _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
     engine: AsyncEngine = Depends(get_engine),
@@ -60,7 +61,7 @@ async def list_relationships(
         engine,
         src_type=src_type, src_id=src_id, dst_type=dst_type, dst_id=dst_id,
         edge_slug=edge_type, review_state_filter=review_state, confidence_filter=confidence,
-        limit=limit,
+        created_by_prefix=created_by_prefix, limit=limit,
     )
     return RelationshipPage.model_validate(page)
 

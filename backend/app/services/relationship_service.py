@@ -28,7 +28,7 @@ _REL_COLS = (
     "r.id, r.src_type, r.src_id, r.dst_type, r.dst_id, e.slug AS edge_type,"  # nosec B608 — const cols
     " e.version AS edge_type_version, e.directionality, r.confidence, r.review_state,"
     " r.reviewer_id, r.reviewed_at, r.created_by, r.asserting_party, r.rationale,"
-    " r.created_at"
+    " r.rule_evidence, r.created_at"
 )
 
 
@@ -180,6 +180,7 @@ async def list_relationships(
     edge_slug: str | None = None,
     review_state_filter: str | None = None,
     confidence_filter: str | None = None,
+    created_by_prefix: str | None = None,
     limit: int = 100,
 ) -> dict[str, Any]:
     clauses: list[str] = []
@@ -191,6 +192,9 @@ async def list_relationships(
         ("r.src_id", str(src_id) if src_id else None),
         ("r.dst_id", str(dst_id) if dst_id else None),
     ]
+    if created_by_prefix is not None:
+        clauses.append("r.created_by LIKE :prefix")  # nosec B608 — fixed column name
+        params["prefix"] = f"{created_by_prefix}%"
     for i, (col, val) in enumerate(filters):  # nosec B608 — fixed column names only
         if val is not None:
             clauses.append(f"{col} = :p{i}")

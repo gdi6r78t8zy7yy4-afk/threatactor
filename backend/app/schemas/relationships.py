@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -45,6 +45,7 @@ class RelationshipRow(BaseModel):
     created_by: str
     asserting_party: str | None
     rationale: str | None
+    rule_evidence: dict[str, Any] | None = None
     evidence_ids: list[UUID] = Field(default_factory=list)
     created_at: datetime
 
