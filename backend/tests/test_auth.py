@@ -21,6 +21,8 @@ import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
+pytestmark = pytest.mark.integration
+
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_ROOT.parent
 TEST_DB = "threatactors_auth_test"
@@ -28,6 +30,9 @@ JWT_SECRET = "test-secret-p1-04-" + "x" * 32
 
 
 def _env_file_value(name: str) -> str:
+    from_env = os.environ.get(name)
+    if from_env:
+        return from_env
     for line in (REPO_ROOT / ".env").read_text().splitlines():
         if line.startswith(f"{name}="):
             return line.split("=", 1)[1].strip()

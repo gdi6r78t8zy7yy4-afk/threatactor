@@ -24,6 +24,8 @@ from asgi_lifespan import LifespanManager
 from db_utils import dsn, env_file_value, fresh_database, pg_params, seed_users
 from httpx import ASGITransport, AsyncClient
 
+pytestmark = pytest.mark.integration
+
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 TEST_DB = "threatactors_authz_test"
 MANIFEST_PATH = BACKEND_ROOT / "tests" / "authz_manifest.json"

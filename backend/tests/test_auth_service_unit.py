@@ -12,14 +12,13 @@ from collections.abc import AsyncIterator, Iterator
 
 import jwt
 import pytest
+from db_utils import dsn, fresh_database  # noqa: E402 — flat import per tests/ convention (no __init__.py)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.config import get_settings
 from app.core.errors import AuthenticationError, NotFoundError
 from app.services import auth_service
-
-from db_utils import dsn, fresh_database  # noqa: E402 — flat import per tests/ convention (no __init__.py)
 
 DB = "svcunit_test"
 
@@ -116,7 +115,7 @@ async def test_api_token_service_lifecycle(engine: AsyncEngine) -> None:
     assert plaintext.startswith(auth_service.ACCESS_TOKEN_PREFIX)
 
     rows = await auth_service.list_api_tokens(engine)
-    mine = [r for r in rows if str(r["id"]) == token_id]  # service returns raw UUIDs; routes stringify
+    mine = [r for r in rows if str(r["id"]) == token_id]  # raw UUIDs; routes stringify
     assert len(mine) == 1 and set(mine[0]) == {"id", "name", "scopes"}  # never hash columns
 
     principal = await auth_service.authenticate_api_token(engine, plaintext)

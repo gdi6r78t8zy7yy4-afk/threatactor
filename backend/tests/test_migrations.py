@@ -17,6 +17,9 @@ from pathlib import Path
 import asyncpg
 import pytest
 
+pytestmark = pytest.mark.integration
+
+
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_ROOT.parent
 TEST_DB = "threatactors_mig_test"
