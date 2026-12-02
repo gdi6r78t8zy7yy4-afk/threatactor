@@ -24,6 +24,7 @@ from app.core.errors import (
     PermissionDeniedError,
     ValidationError,
 )
+from app.core.tlp import rank
 
 _COLS = (  # nosec B608 — const cols
     "SELECT id, title, report_type::text AS report_type, tlp::text AS tlp,"
@@ -83,7 +84,32 @@ def _collect_refs(sections_list: list[list[dict[str, Any]]]) -> dict[str, set[st
     return refs
 
 
-async def _validate_refs(conn: Any, sections: list[dict[str, Any]]) -> None:  # noqa: ANN401
+async def _evidence_tlps(conn: Any, ids: set[str]) -> dict[str, str]:  # noqa: ANN401
+    if not ids:
+        return {}
+    rows = await conn.execute(
+        text("SELECT id, tlp_marking::text AS tlp FROM evidence"  # nosec B608 — const cols
+             " WHERE id = ANY(CAST(:ids AS uuid[]))"),
+        {"ids": list(ids)},
+    )
+    return {str(r["id"]): str(r["tlp"]) for r in rows.mappings()}
+
+
+async def _boundary_offenders(
+    conn: Any, refs: dict[str, set[str]], report_tlp: str  # noqa: ANN401
+) -> list[str]:
+    """Evidence marked above the report's own marking — ordering from app.core.tlp only."""
+    ev_tlps = await _evidence_tlps(conn, refs.get("evidence", set()))
+    ceiling = rank(report_tlp)
+    return sorted(
+        f"evidence/{eid} marked {ev_tlps[eid]} exceeds report TLP {report_tlp}"
+        for eid in ev_tlps if rank(ev_tlps[eid]) > ceiling
+    )
+
+
+async def _validate_refs(
+    conn: Any, sections: list[dict[str, Any]], *, tlp: str  # noqa: ANN401
+) -> None:
     tables = {
         "evidence": "evidence",
         "threat_actor": "threat_actor",
@@ -91,7 +117,8 @@ async def _validate_refs(conn: Any, sections: list[dict[str, Any]]) -> None:  # 
         "assessment": "assessment",
         "relationship": "relationship",
     }
-    for etype, ids in _collect_refs([sections]).items():
+    refs = _collect_refs([sections])
+    for etype, ids in refs.items():
         table = tables[etype]  # closed vocabulary — no free-form identifiers reach SQL
         found = {
             str(r[0])
@@ -105,12 +132,24 @@ async def _validate_refs(conn: Any, sections: list[dict[str, Any]]) -> None:  # 
             offenders = ", ".join(f"{etype}/{m}" for m in missing)
             raise ValidationError(f"Dangling report reference(s): {offenders}")
 
+    violations = await _boundary_offenders(conn, refs, tlp)
+    if violations:
+        raise ValidationError("TLP boundary violation — " + "; ".join(violations))
 
-async def _resolve_labels(conn: Any, sections_list: list[list[dict[str, Any]]]) -> None:  # noqa: ANN401
-    """Attach display labels to every reference in place (read-time only)."""
+
+async def _resolve_labels(
+    conn: Any, sections_list: list[list[dict[str, Any]]], report_tlp: str  # noqa: ANN401
+) -> None:
+    """Attach display labels to every reference in place (read-time only).
+
+    Defence-in-depth: evidence reclassified above the report's marking after drafting is
+    filtered out of every render — a higher-marked ref must never appear in lower output.
+    """
     refs = _collect_refs(sections_list)
     if not refs:
         return
+    ev_tlps = await _evidence_tlps(conn, refs.get("evidence", set()))
+    ceiling = rank(report_tlp)
     labels: dict[tuple[str, str], str] = {}
     for etype, ids in refs.items():
         rows = await conn.execute(text(_LABEL_SQL[etype]), {"ids": list(ids)})
@@ -118,10 +157,18 @@ async def _resolve_labels(conn: Any, sections_list: list[list[dict[str, Any]]]) 
             labels[(etype, str(r["id"]))] = str(r["label"])
     for sections in sections_list:
         for sec in sections:
+            kept: list[dict[str, Any]] = []
             for ref in sec.get("references", []):
-                key = (str(ref["entity_type"]), str(ref["entity_id"]))
+                etype = str(ref["entity_type"])
+                if etype == "evidence" and rank(
+                    ev_tlps.get(str(ref["entity_id"]), "RED")  # fail closed if row vanished
+                ) > ceiling:
+                    continue
+                key = (etype, str(ref["entity_id"]))
                 # Rows are validated at write time; a vanished entity still renders honestly.
                 ref["label"] = labels.get(key, "(deleted)")
+                kept.append(ref)
+            sec["references"] = kept
 
 
 async def create(
@@ -129,7 +176,7 @@ async def create(
     created_by: UUID,
 ) -> dict[str, Any]:
     async with engine.begin() as conn:
-        await _validate_refs(conn, sections)
+        await _validate_refs(conn, sections, tlp=tlp)
         row = (
             await conn.execute(
                 text("INSERT INTO report (title, report_type, tlp, body, created_by)"  # nosec B608 — const cols
@@ -141,7 +188,7 @@ async def create(
             )
         ).mappings().one()
         decoded = _decode(row)
-        await _resolve_labels(conn, [decoded["sections"]])
+        await _resolve_labels(conn, [decoded["sections"]], decoded["tlp"])
     return decoded
 
 
@@ -155,7 +202,7 @@ async def get(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
         if row is None:
             raise NotFoundError("Report not found.")
         decoded = _decode(row)
-        await _resolve_labels(conn, [decoded["sections"]])
+        await _resolve_labels(conn, [decoded["sections"]], decoded["tlp"])
     return decoded
 
 
@@ -188,7 +235,8 @@ async def list_reports(
             )
         ).mappings().all()
         items = [_decode(r) for r in rows]
-        await _resolve_labels(conn, [it["sections"] for it in items])
+        for it in items:  # each report has its own ceiling — resolve per item
+            await _resolve_labels(conn, [it["sections"]], it["tlp"])
     return {"total": total, "items": items}
 
 
@@ -197,7 +245,7 @@ async def update(
     sections: list[dict[str, Any]],
 ) -> dict[str, Any]:
     async with engine.begin() as conn:
-        await _validate_refs(conn, sections)
+        await _validate_refs(conn, sections, tlp=tlp)
         row = (
             await conn.execute(
                 text("UPDATE report SET title = :t, report_type = CAST(:rt AS report_type),"
@@ -222,7 +270,7 @@ async def update(
                 f"Published reports are frozen — re-draft before editing (status={exists['st']})."
             )
         decoded = _decode(row)
-        await _resolve_labels(conn, [decoded["sections"]])
+        await _resolve_labels(conn, [decoded["sections"]], decoded["tlp"])
     return decoded
 
 
@@ -230,8 +278,8 @@ async def publish(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
     async with engine.begin() as conn:
         row = (
             await conn.execute(
-                text("SELECT body::text AS b FROM report WHERE id = CAST(:i AS uuid)"
-                     " FOR UPDATE"), {"i": str(report_id)}  # nosec B608 — const cols
+                text("SELECT body::text AS b, tlp::text AS tlp FROM report"  # nosec B608 — const cols
+                     " WHERE id = CAST(:i AS uuid) FOR UPDATE"), {"i": str(report_id)}
             )
         ).mappings().first()
         if row is None:
@@ -239,6 +287,10 @@ async def publish(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
         sections = json.loads(row["b"]) if isinstance(row["b"], str) else row["b"]
         if not sections:
             raise ValidationError("Cannot publish a report with no sections.")
+
+        violations = await _boundary_offenders(conn, _collect_refs([sections]), row["tlp"])
+        if violations:  # world moved under the draft — analyst must act, not us silently drop
+            raise ConflictError("Cannot publish — " + "; ".join(violations))
 
         updated = (
             await conn.execute(

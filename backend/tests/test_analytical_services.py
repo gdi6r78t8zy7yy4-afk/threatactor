@@ -901,3 +901,59 @@ async def test_report_service_reference_validation_and_resolution(svc_db: str) -
         assert fetched["sections"][0]["references"][0]["label"] == "Renamed Svc"
 
     await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------- report TLP boundary
+
+
+async def test_report_service_tlp_boundary_write_and_publish(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        uid = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+        async def ev(tlp: str) -> str:
+            src = await _sql(
+                svc_db, "INSERT INTO source (publisher, kind)"
+                " VALUES ('TlpSvcPub','osint') RETURNING id"
+            )
+            rows = await _sql(
+                svc_db,
+                "INSERT INTO evidence (summary, source_id, tlp_marking)"
+                " VALUES ($1,$2,CAST($3 AS tlp_marking)) RETURNING id",
+                f"svc {tlp}", str(src[0]["id"]), tlp,
+            )
+            return str(rows[0]["id"])
+
+        red = await ev("RED")
+        clear = await ev("CLEAR")
+
+        def secs(*ids: str) -> list[dict[str, Any]]:
+            return [{"heading": "h", "kind": "fact", "text": "t",
+                     "references": [{"entity_type": "evidence", "entity_id": i} for i in ids]}]
+
+        with pytest.raises(ValidationError):  # RED evidence never enters a CLEAR report
+            await report_service.create(
+                engine, title="Boundary Svc", report_type="operational", tlp="CLEAR",
+                sections=secs(red), created_by=uid,
+            )
+
+        green = await ev("GREEN")
+        rep = await report_service.create(
+            engine, title="Boundary Svc OK", report_type="operational", tlp="AMBER",
+            sections=secs(green, clear), created_by=uid,
+        )
+        assert len(rep["sections"][0]["references"]) == 2
+
+        # Reclassification after drafting: render filters, publish refuses, down-mark restores.
+        await _sql(svc_db, "UPDATE evidence SET tlp_marking = 'RED' WHERE id = $1", clear)
+        fetched = await report_service.get(engine, UUID(str(rep["id"])))
+        refs = fetched["sections"][0]["references"]
+        assert all(str(r["entity_id"]) != clear for r in refs)
+
+        with pytest.raises(ConflictError):
+            await report_service.publish(engine, UUID(str(rep["id"])))
+
+        await _sql(svc_db, "UPDATE evidence SET tlp_marking = 'GREEN' WHERE id = $1", clear)
+        pub = await report_service.publish(engine, UUID(str(rep["id"])))
+        assert pub["status"] == "published"
+
+    await _with_engine(svc_db, run)
