@@ -19,12 +19,15 @@ from sqlalchemy.ext.asyncio import create_async_engine
 async def _seed_users(database_url: str) -> int:
     from app.services.auth_service import create_user
 
+    # SEED_PASSWORD (dev/e2e only): deterministic password for all seeded users; never printed.
+    env_password = os.environ.get("SEED_PASSWORD") or None
+
     engine_obj = create_async_engine(database_url)
     created = 0
     try:
         for role, clearance in (("admin", "GREEN"), ("analyst", "AMBER"), ("reader", "CLEAR")):
             email = f"seed-{role}@acme.example"
-            password = secrets.token_urlsafe(18) + "-Aa1"
+            password = env_password or secrets.token_urlsafe(18) + "-Aa1"
             async with engine_obj.begin() as conn:
                 exists = (await conn.execute(
                     text("SELECT 1 FROM users WHERE email = :e"), {"e": email}
@@ -33,7 +36,10 @@ async def _seed_users(database_url: str) -> int:
                 print(f"{email}: exists, skipped")
                 continue
             await create_user(engine_obj, email, password, role=role, clearance=clearance)
-            print(f"{email} role={role} clearance={clearance} password={password}")
+            if env_password:
+                print(f"{email} role={role} clearance={clearance} password=from SEED_PASSWORD env")
+            else:
+                print(f"{email} role={role} clearance={clearance} password={password}")
             created += 1
     finally:
         await engine_obj.dispose()

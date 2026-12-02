@@ -6,6 +6,7 @@ export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
   reporter: [["list"]],
+  globalSetup: "./e2e/global-setup.ts",
   use: { baseURL: "http://localhost:4173", trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
