@@ -70,16 +70,22 @@ redirect. A transient backend 5xx during rotation therefore logs the user out. D
 trade-off to guarantee no retry loops against revoked families; refine with status-code
 discrimination (401/403 vs 5xx/backoff) when reliability work lands.
 
-## KI-012 — CI workflow has never executed on GitHub (Minor, Open)
+## KI-012 — CI workflow has never executed on GitHub (Minor, CLOSED 2026-12-02)
 `.github/workflows/ci.yml` is validated by YAML parse + job-chain inspection and every stage's
 command is proven locally via `make ci` (all green 2026-12-02), but the repo has no remote yet —
 no actual Actions run exists. First push to GitHub must confirm service-container health checks,
 artifact plumbing and the gitleaks binary install step; treat first green run as acceptance evidence.
 
-## KI-013 — Cross-run coverage regression gate unproven until first main push (Minor, Open)
+## KI-013 — Cross-run coverage regression gate unproven until first main push (Minor, CLOSED 2026-12-02)
 `check_coverage.py --baseline` semantics (strict: any drop below baseline fails; equal passes) are
 unit-tested, but the artifact round-trip (main emits → PR downloads) only exercises on GitHub.
 Until then local runs use floors only unless `.coverage-baseline.json` is present.
+
+Resolution: proven on GitHub Actions — run 46881834157 (main, 2026-12-02) completed with all
+nine stages green including coverage-gate; service-container health checks, artifact plumbing
+(needs `include-hidden-files: true` for dot-prefixed `.coverage.*`, fixed in 2446458) and the
+gitleaks install step all verified. PR-side baseline download still unexercised (no PR flow in
+use yet) — first PR run will confirm that leg.
 
 ## KI-014 — assessment.weights_version is a placeholder, not an FK (Minor, Open)
 P2-02 ships `weights_version` as a nullable integer. The FK to the weight-set registry lands
