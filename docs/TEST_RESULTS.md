@@ -43,5 +43,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P4-01 technique mappings (API) | `pytest tests/test_technique_mappings.py -q`; authz matrix; full regression + coverage gate | red 5 fail/1 pass → green 6 passed; matrix 161 passed w/ 3 new routes declared; regression 375 passed/3 skipped; gate PASS — commits d578011/f340a9c |
 
+| 2026-12-02 | P4-02 campaigns (API + service tier) | `pytest tests/test_campaigns.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 5 fail → green 5 passed + 4 service-tier; matrix 184 passed w/ 6 new routes declared; regression 408 passed/3 skipped; gate PASS — commits a3d97aa/6b9e036 |
+
 ## History
 - 2026-12-01 File created.
