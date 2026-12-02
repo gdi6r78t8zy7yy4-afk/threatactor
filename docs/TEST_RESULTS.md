@@ -63,5 +63,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P5-04 widget registry + dashboard layout persistence (API + service tier) | `pytest tests/test_dashboard.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 4 fail → green 4 passed (+1 service-tier); matrix 287 passed w/ 3 new routes declared; regression 560 passed/3 skipped; gate PASS — commits 20f2b85/7962e8d |
 
+| 2026-12-02 | P6-01 report domain + lifecycle (API + service tier, incl. authority-fix cycle) | `pytest tests/test_reports.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 3 fail → green 3 passed; self-review catch: redraft-authority red 1 fail → green (4 passed); matrix 310 passed w/ 6 new routes declared; regression 589 passed/3 skipped; gate PASS — commits e53cca4/67377e9 + 2c7d3e7/153ba6a |
+
 ## History
 - 2026-12-01 File created.
