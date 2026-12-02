@@ -25,11 +25,7 @@ REPO_ROOT = BACKEND_ROOT.parent
 TEST_DB = "threatactors_mig_test"
 
 
-def _env_file_value(name: str) -> str:
-    for line in (REPO_ROOT / ".env").read_text().splitlines():
-        if line.startswith(f"{name}="):
-            return line.split("=", 1)[1].strip()
-    raise KeyError(f"{name} missing from repo-root .env")
+from db_utils import env_file_value as _env_file_value  # noqa: E402  (env-first; .env fallback)
 
 
 def _pg_params(db: str) -> dict[str, object]:
