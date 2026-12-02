@@ -409,3 +409,41 @@ async def test_refresh_endpoint_is_rate_limited(client: AsyncClient) -> None:
         codes.append(r.status_code)
     assert 429 not in codes[:5], f"limit tripped too early: {codes}"
     assert codes[-1] == 429 and r.json()["error"]["code"] == "rate_limited", codes
+
+
+async def test_api_token_list_endpoint(client: AsyncClient) -> None:
+    """Admin lists API tokens WITHOUT secret material; analyst 403; unauth 401."""
+    import json as _json
+
+    login = await _login(client)
+    jar = _cookies(login)
+    created = await client.post(
+        "/api/v1/api-tokens",
+        cookies={"access_token": jar["access_token"], "csrf_token": jar["csrf_token"]},
+        headers={"X-CSRF-Token": jar["csrf_token"]},
+        json={"name": "list-probe", "scopes": ["ingest:read"]},
+    )
+    assert created.status_code == 200, created.text
+    plaintext = created.json()["token"]
+
+    rows = await client.get(
+        "/api/v1/api-tokens", cookies={"access_token": jar["access_token"]}
+    )
+    assert rows.status_code == 200, rows.text
+    items = rows.json()
+    probe = [t for t in items if t["name"] == "list-probe"]
+    assert len(probe) == 1 and probe[0]["scopes"] == ["ingest:read"]
+    # List view must never expose secret material — plaintext or hash.
+    flat = _json.dumps(items)
+    assert plaintext not in flat
+    assert all("token" not in t and "token_hash" not in t for t in items)
+
+    analyst = await _login(client, email="analyst@acme.example", password="Anal1st-S3cret!")
+    ajar = _cookies(analyst)
+    denied = await client.get(
+        "/api/v1/api-tokens", cookies={"access_token": ajar["access_token"]}
+    )
+    assert denied.status_code == 403
+
+    anon = await client.get("/api/v1/api-tokens", cookies={"access_token": ""})
+    assert anon.status_code == 401
