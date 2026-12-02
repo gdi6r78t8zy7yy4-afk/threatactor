@@ -1,8 +1,12 @@
-"""Report lifecycle (P6-01).
+"""Report lifecycle (P6-01) with reference integrity (P6-02).
 
 Published reports are frozen: content edits require an explicit re-draft so what was
 distributed can never silently drift. Status transitions are the audited surface — every one
 records the TLP verbatim at transition time (P6-03 builds export-boundary checks on top).
+
+References are validated against real rows at write time and resolved to display labels at
+read time only — a renamed actor must show through in every report that cites it, so labels
+are never frozen into the body.
 """
 
 from __future__ import annotations
@@ -31,12 +35,93 @@ _RETURN_COLS = (  # nosec B608 — const cols
     " status::text AS status, body, created_by, published_at, created_at, updated_at"
 )
 
+# One label query per entity type; ids arrive as text[] and are cast server-side.
+_LABEL_SQL: dict[str, str] = {
+    "evidence": (  # nosec B608 — const cols
+        "SELECT id, summary AS label FROM evidence WHERE id = ANY(CAST(:ids AS uuid[]))"
+    ),
+    "threat_actor": (  # nosec B608 — const cols
+        "SELECT id, name AS label FROM threat_actor WHERE id = ANY(CAST(:ids AS uuid[]))"
+    ),
+    "campaign": (  # nosec B608 — const cols
+        "SELECT id, name AS label FROM campaign WHERE id = ANY(CAST(:ids AS uuid[]))"
+    ),
+    "assessment": (  # nosec B608 — const cols
+        "SELECT id, left(statement, 120) AS label FROM assessment"
+        " WHERE id = ANY(CAST(:ids AS uuid[]))"
+    ),
+    # Relationship labels name the edge type and both endpoints where they are actors;
+    # endpoint names come from live rows, so renames show through here too.
+    "relationship": (  # nosec B608 — const cols
+        "SELECT r.id AS id,"
+        " e.slug || ': ' || COALESCE(sa.name, r.src_type) || ' → '"
+        " || COALESCE(da.name, r.dst_type) AS label"
+        " FROM relationship r JOIN edge_type_registry e ON e.id = r.edge_type_id"
+        " LEFT JOIN threat_actor sa ON sa.id = r.src_id"
+        " LEFT JOIN threat_actor da ON da.id = r.dst_id"
+        " WHERE r.id = ANY(CAST(:ids AS uuid[]))"
+    ),
+}
+
 
 def _decode(row: Any) -> dict[str, Any]:  # noqa: ANN401 — asyncpg hands JSONB back as text
     d = dict(row)
     body = d.pop("body")
-    d["sections"] = json.loads(body) if isinstance(body, str) else body
+    sections = json.loads(body) if isinstance(body, str) else body
+    for sec in sections:
+        sec.setdefault("references", [])
+    d["sections"] = sections
     return d
+
+
+def _collect_refs(sections_list: list[list[dict[str, Any]]]) -> dict[str, set[str]]:
+    refs: dict[str, set[str]] = {}
+    for sections in sections_list:
+        for sec in sections:
+            for ref in sec.get("references", []):
+                refs.setdefault(str(ref["entity_type"]), set()).add(str(ref["entity_id"]))
+    return refs
+
+
+async def _validate_refs(conn: Any, sections: list[dict[str, Any]]) -> None:  # noqa: ANN401
+    tables = {
+        "evidence": "evidence",
+        "threat_actor": "threat_actor",
+        "campaign": "campaign",
+        "assessment": "assessment",
+        "relationship": "relationship",
+    }
+    for etype, ids in _collect_refs([sections]).items():
+        table = tables[etype]  # closed vocabulary — no free-form identifiers reach SQL
+        found = {
+            str(r[0])
+            for r in await conn.execute(
+                text(f"SELECT id FROM {table} WHERE id = ANY(CAST(:ids AS uuid[]))"),  # nosec B608 — const table map
+                {"ids": list(ids)},
+            )
+        }
+        missing = sorted(ids - found)
+        if missing:
+            offenders = ", ".join(f"{etype}/{m}" for m in missing)
+            raise ValidationError(f"Dangling report reference(s): {offenders}")
+
+
+async def _resolve_labels(conn: Any, sections_list: list[list[dict[str, Any]]]) -> None:  # noqa: ANN401
+    """Attach display labels to every reference in place (read-time only)."""
+    refs = _collect_refs(sections_list)
+    if not refs:
+        return
+    labels: dict[tuple[str, str], str] = {}
+    for etype, ids in refs.items():
+        rows = await conn.execute(text(_LABEL_SQL[etype]), {"ids": list(ids)})
+        for r in rows.mappings():
+            labels[(etype, str(r["id"]))] = str(r["label"])
+    for sections in sections_list:
+        for sec in sections:
+            for ref in sec.get("references", []):
+                key = (str(ref["entity_type"]), str(ref["entity_id"]))
+                # Rows are validated at write time; a vanished entity still renders honestly.
+                ref["label"] = labels.get(key, "(deleted)")
 
 
 async def create(
@@ -44,6 +129,7 @@ async def create(
     created_by: UUID,
 ) -> dict[str, Any]:
     async with engine.begin() as conn:
+        await _validate_refs(conn, sections)
         row = (
             await conn.execute(
                 text("INSERT INTO report (title, report_type, tlp, body, created_by)"  # nosec B608 — const cols
@@ -54,7 +140,9 @@ async def create(
                  "b": json.dumps(sections), "cb": str(created_by)},
             )
         ).mappings().one()
-    return _decode(row)
+        decoded = _decode(row)
+        await _resolve_labels(conn, [decoded["sections"]])
+    return decoded
 
 
 async def get(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
@@ -64,9 +152,11 @@ async def get(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
                 text(f"{_COLS} WHERE id = CAST(:i AS uuid)"), {"i": str(report_id)}  # nosec B608 — const cols
             )
         ).mappings().first()
-    if row is None:
-        raise NotFoundError("Report not found.")
-    return _decode(row)
+        if row is None:
+            raise NotFoundError("Report not found.")
+        decoded = _decode(row)
+        await _resolve_labels(conn, [decoded["sections"]])
+    return decoded
 
 
 async def list_reports(
@@ -97,7 +187,9 @@ async def list_reports(
                 params,
             )
         ).mappings().all()
-    return {"total": total, "items": [_decode(r) for r in rows]}
+        items = [_decode(r) for r in rows]
+        await _resolve_labels(conn, [it["sections"] for it in items])
+    return {"total": total, "items": items}
 
 
 async def update(
@@ -105,6 +197,7 @@ async def update(
     sections: list[dict[str, Any]],
 ) -> dict[str, Any]:
     async with engine.begin() as conn:
+        await _validate_refs(conn, sections)
         row = (
             await conn.execute(
                 text("UPDATE report SET title = :t, report_type = CAST(:rt AS report_type),"
@@ -128,7 +221,9 @@ async def update(
             raise ConflictError(
                 f"Published reports are frozen — re-draft before editing (status={exists['st']})."
             )
-    return _decode(row)
+        decoded = _decode(row)
+        await _resolve_labels(conn, [decoded["sections"]])
+    return decoded
 
 
 async def publish(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
@@ -155,7 +250,7 @@ async def publish(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
         ).mappings().first()
     if updated is None:
         raise ConflictError("Report is already published.")
-    return _decode(updated)
+    return await get(engine, report_id)
 
 
 async def redraft(
@@ -179,11 +274,8 @@ async def redraft(
         if not is_admin and author != str(actor_user_id):
             raise PermissionDeniedError("Only the author or an admin may re-draft this report.")
 
-        row = (
-            await conn.execute(
-                text("UPDATE report SET status = 'draft', updated_at = now()"  # nosec B608 — const cols
-                     " WHERE id = CAST(:i AS uuid) RETURNING"
-                     f" {_RETURN_COLS}"), {"i": str(report_id)}
-            )
-        ).mappings().one()
-    return _decode(row)
+        await conn.execute(
+            text("UPDATE report SET status = 'draft', updated_at = now()"  # nosec B608 — const cols
+                 " WHERE id = CAST(:i AS uuid)"), {"i": str(report_id)}
+        )
+    return await get(engine, report_id)

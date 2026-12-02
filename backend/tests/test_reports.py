@@ -224,9 +224,12 @@ async def test_redraft_authority_is_author_or_admin(rep_db: str, app) -> None:  
 
 
 async def _seed_ref_entities(db: str) -> dict[str, str]:
-    src = await _sql(db, "INSERT INTO source (publisher, kind) VALUES ('RefPub','osint') RETURNING id")
+    src = await _sql(
+        db, "INSERT INTO source (publisher, kind) VALUES ('RefPub','osint') RETURNING id"
+    )
     ev = await _sql(
-        db, "INSERT INTO evidence (summary, source_id) VALUES ('EvOne', $1) RETURNING id", str(src[0]["id"])
+        db, "INSERT INTO evidence (summary, source_id) VALUES ('EvOne', $1) RETURNING id",
+        str(src[0]["id"]),
     )
     actor = await _sql(db, "INSERT INTO threat_actor (name) VALUES ('Ref Actor') RETURNING id")
     peer = await _sql(db, "INSERT INTO threat_actor (name) VALUES ('Ref Peer') RETURNING id")
@@ -276,7 +279,8 @@ async def test_section_references_validated_and_resolved(rep_db: str, app) -> No
         assert "shares-infrastructure" in refs["relationship"]["label"]
 
     # Renaming the actor must show through — labels are never frozen into the report.
-    await _sql(rep_db, "UPDATE threat_actor SET name = 'Renamed Actor' WHERE id = $1", ids["threat_actor"])
+    renamed = ids["threat_actor"]
+    await _sql(rep_db, "UPDATE threat_actor SET name = 'Renamed Actor' WHERE id = $1", renamed)
     async with _client(app) as ac:
         detail2 = (await ac.get(f"/api/v1/reports/{rid}", cookies=cookies)).json()
         refs2 = {r["entity_type"]: r for r in detail2["sections"][0]["references"]}

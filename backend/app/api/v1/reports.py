@@ -63,7 +63,8 @@ async def create_report(
 ) -> ReportRow:
     report = await report_service.create(
         engine, title=body.title, report_type=body.report_type, tlp=body.tlp,
-        sections=[s.model_dump() for s in body.sections], created_by=principal["user_id"],
+        sections=[s.model_dump(mode="json") for s in body.sections],
+        created_by=principal["user_id"],
     )
     await _audit(request, engine, "report.created", principal, report)
     return ReportRow.model_validate(report)
@@ -89,7 +90,7 @@ async def update_report(
 ) -> ReportRow:
     report = await report_service.update(
         engine, report_id, title=body.title, report_type=body.report_type, tlp=body.tlp,
-        sections=[s.model_dump() for s in body.sections],
+        sections=[s.model_dump(mode="json") for s in body.sections],
     )
     await _audit(request, engine, "report.updated", principal, report)
     return ReportRow.model_validate(report)

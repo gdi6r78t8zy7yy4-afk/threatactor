@@ -822,7 +822,9 @@ async def test_report_service_lifecycle_freeze_and_publish_guards(svc_db: str) -
             sections=sections, created_by=uid,
         )
         rid = UUID(str(rep["id"]))
-        assert rep["status"] == "draft" and rep["sections"] == sections
+        assert rep["status"] == "draft" and rep["sections"] == [  # references normalised to []
+            {**sections[0], "references": []}
+        ]
 
         with pytest.raises(NotFoundError):
             await report_service.get(engine, UUID(int=72))
@@ -861,5 +863,41 @@ async def test_report_service_lifecycle_freeze_and_publish_guards(svc_db: str) -
         await report_service.publish(engine, rid)  # status check precedes authorship check
         with pytest.raises(PermissionDeniedError):  # same role, no authorship — refused
             await report_service.redraft(engine, rid, actor_user_id=UUID(int=73), is_admin=False)
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- report references
+
+
+async def test_report_service_reference_validation_and_resolution(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        uid = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Ref Svc Actor') RETURNING id"
+        )
+        aid = str(actor_rows[0]["id"])
+
+        with pytest.raises(ValidationError):  # dangling ref named in the error
+            await report_service.create(
+                engine, title="Dangling Svc", report_type="tactical", tlp="CLEAR",
+                sections=[{"heading": "h", "kind": "fact", "text": "t",
+                           "references": [{"entity_type": "threat_actor",
+                                           "entity_id": str(UUID(int=74))}]}],
+                created_by=uid,
+            )
+
+        rep = await report_service.create(
+            engine, title="Resolved Svc", report_type="tactical", tlp="CLEAR",
+            sections=[{"heading": "h", "kind": "fact", "text": "t",
+                       "references": [{"entity_type": "threat_actor", "entity_id": aid}]}],
+            created_by=uid,
+        )
+        ref = rep["sections"][0]["references"][0]
+        assert ref["label"] == "Ref Svc Actor"  # resolved on the write response too
+
+        await _sql(svc_db, "UPDATE threat_actor SET name = 'Renamed Svc' WHERE id = $1", aid)
+        fetched = await report_service.get(engine, UUID(str(rep["id"])))
+        assert fetched["sections"][0]["references"][0]["label"] == "Renamed Svc"
 
     await _with_engine(svc_db, run)
