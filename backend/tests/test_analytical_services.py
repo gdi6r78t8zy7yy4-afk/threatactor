@@ -16,8 +16,8 @@ import pytest
 from db_utils import dsn, fresh_database, pg_params, seed_users
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.core.errors import ConflictError, NotFoundError
-from app.services import campaign_service, technique_service
+from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.services import campaign_service, relationship_service, technique_service
 
 pytestmark = pytest.mark.integration
 
@@ -217,5 +217,113 @@ async def test_technique_service_not_found_branches(svc_db: str) -> None:
         with pytest.raises(NotFoundError):  # unknown evidence
             await technique_service.create_mapping(engine, aid, "T1097", "X", admin,
                                                    evidence_ids=[missing])
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- relationships
+
+
+async def test_relationship_service_validation_branches(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+    actor_rows = await _sql(
+        svc_db, "INSERT INTO threat_actor (name) VALUES ('Rel Svc A') RETURNING id"
+    )
+    a = UUID(str(actor_rows[0]["id"]))
+    actor_rows2 = await _sql(
+        svc_db, "INSERT INTO threat_actor (name) VALUES ('Rel Svc B') RETURNING id"
+    )
+    b = UUID(str(actor_rows2[0]["id"]))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        with pytest.raises(NotFoundError):  # unknown edge type
+            await relationship_service.create(
+                engine, src_type="threat_actor", src_id=a, dst_type="threat_actor",
+                dst_id=b, edge_slug="ghost-type", confidence="suspected", user_id=admin,
+            )
+
+        with pytest.raises(ValidationError):  # entity type not resolvable yet
+            await relationship_service.create(
+                engine, src_type="infrastructure", src_id=a, dst_type="threat_actor",
+                dst_id=b, edge_slug="shares-infrastructure", confidence="suspected",
+                user_id=admin,
+            )
+
+        with pytest.raises(NotFoundError):  # unknown endpoint entity
+            await relationship_service.create(
+                engine, src_type="threat_actor", src_id=UUID(int=21), dst_type="threat_actor",
+                dst_id=b, edge_slug="shares-infrastructure", confidence="suspected",
+                user_id=admin,
+            )
+
+        with pytest.raises(ValidationError):  # claim cap: asserting_party ⇒ suspected only
+            await relationship_service.create(
+                engine, src_type="threat_actor", src_id=a, dst_type="threat_actor",
+                dst_id=b, edge_slug="shares-infrastructure", confidence="assessed",
+                user_id=admin, asserting_party="VendorX report",
+            )
+
+        with pytest.raises(NotFoundError):  # unknown evidence id
+            await relationship_service.create(
+                engine, src_type="threat_actor", src_id=a, dst_type="threat_actor",
+                dst_id=b, edge_slug="shares-infrastructure", confidence="confirmed",
+                user_id=admin, evidence_ids=[UUID(int=22)],
+            )
+
+        created = await relationship_service.create(
+            engine, src_type="threat_actor", src_id=a, dst_type="threat_actor",
+            dst_id=b, edge_slug="shares-infrastructure", confidence="assessed",
+            user_id=admin, rationale="shared ASN + cert overlap",
+        )
+        rid = UUID(str(created["id"]))
+
+        page = await relationship_service.list_relationships(
+            engine, src_type="threat_actor", src_id=a, edge_slug="shares-infrastructure"
+        )
+        assert any(UUID(str(r["id"])) == rid for r in page["items"])
+
+        reviewed = await relationship_service.review(engine, rid, "accept", admin)
+        assert reviewed["review_state"] == "accepted"
+
+        with pytest.raises(NotFoundError):  # review unknown edge
+            await relationship_service.review(engine, UUID(int=23), "reject", admin)
+        with pytest.raises(NotFoundError):  # get unknown edge via list→get_one path
+            from app.services.relationship_service import get_one
+
+            await get_one(engine, UUID(int=24))
+
+    await _with_engine(svc_db, run)
+
+
+async def test_relationship_service_claim_and_list_filters(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+    actor_rows = await _sql(
+        svc_db, "INSERT INTO threat_actor (name) VALUES ('Rel Svc C') RETURNING id"
+    )
+    a = UUID(str(actor_rows[0]["id"]))
+    actor_rows2 = await _sql(
+        svc_db, "INSERT INTO threat_actor (name) VALUES ('Rel Svc D') RETURNING id"
+    )
+    b = UUID(str(actor_rows2[0]["id"]))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        claim = await relationship_service.create(
+            engine, src_type="threat_actor", src_id=a, dst_type="threat_actor",
+            dst_id=b, edge_slug="attributed-to-claim", confidence="suspected",
+            user_id=admin, asserting_party="MISP community",
+        )
+        assert claim["asserting_party"] == "MISP community"
+
+        filtered = await relationship_service.list_relationships(
+            engine, edge_slug="attributed-to-claim", review_state_filter="pending",
+            confidence_filter="suspected", dst_id=b,
+        )
+        assert any(UUID(str(r["id"])) == UUID(str(claim["id"])) for r in filtered["items"])
+
+        none = await relationship_service.list_relationships(
+            engine, edge_slug="attributed-to-claim", review_state_filter="accepted"
+        )
+        assert all(UUID(str(r["id"])) != UUID(str(claim["id"])) for r in none["items"])
 
     await _with_engine(svc_db, run)

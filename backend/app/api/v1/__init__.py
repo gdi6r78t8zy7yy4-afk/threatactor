@@ -13,6 +13,7 @@ from app.api.v1.campaigns import router as campaigns_router
 from app.api.v1.entity_merges import merges_router
 from app.api.v1.entity_merges import router as entity_candidates_router
 from app.api.v1.health import router as health_router
+from app.api.v1.relationships import router as relationships_router
 from app.api.v1.runs import router as runs_router
 from app.api.v1.runs import sources_router as sources_api_router
 from app.api.v1.techniques import router as techniques_router
@@ -30,3 +31,4 @@ api_router.include_router(runs_router)
 api_router.include_router(sources_api_router)
 api_router.include_router(techniques_router)
 api_router.include_router(campaigns_router)
+api_router.include_router(relationships_router)

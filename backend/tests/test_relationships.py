@@ -212,7 +212,6 @@ async def test_disallowed_pair_and_unknown_type_and_self_loop(
         assert r3.status_code == 404
 
         # self-loop (same entity both ends) → 422 even when pairs would allow it.
-        b = await _seed_actor(rel_db, "Pair Actor B")
         r4 = await ac.post(
             "/api/v1/relationships", cookies=cookies, headers=hdrs,
             json=_edge_body(a, a),
