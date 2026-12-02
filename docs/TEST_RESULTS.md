@@ -67,5 +67,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P6-02 section reference integrity + label resolution (API + service tier) | `pytest tests/test_reports.py tests/test_analytical_services.py -q`; full regression + coverage gate (no new routes — authz unchanged) | red 2 fail → green 2 passed (+1 service-tier); matrix stays 310 passed; regression 592 passed/3 skipped; gate PASS — commits 9cc1f01/816a4dc |
 
+| 2026-12-02 | P6-03 TLP export-boundary enforcement (dedicated suite + service tier) | `pytest tests/test_tlp_boundary.py tests/test_reports.py tests/test_analytical_services.py -q`; full regression + coverage gate; mypy w/ exit code | red 4 fail → green 4 passed (+1 service-tier); matrix sweep all 16 marking pairs pass vs independent oracle; no new routes (authz unchanged); regression 597 passed/3 skipped; KI-018 graph_service mypy debt fixed (60fa5fc) — MYPY:0 verified; gate PASS — commits 4f1d0e1/b48a005 |
+
 ## History
 - 2026-12-01 File created.

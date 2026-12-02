@@ -115,3 +115,14 @@ automation every 15 min), and Phase 5 frontend tasks P5-05..P5-07 cannot install
 dependencies (react-grid-layout, @xyflow/react, echarts). Backend work is unaffected — the
 full Phase 5 backend (P5-01..P5-04) shipped during the outage. No workaround attempted:
 pushing or installing through untrusted relays would violate provenance/security rules.
+
+## KI-018 — Gate runs captured tail output without exit codes; 6 pre-existing mypy errors slipped through (Resolved, P6-03)
+Since at least P5-02 (f6bf5b5), `app/services/graph_service.py` carried 6 mypy arg-type/comparison
+errors from a wrong local annotation (`neighbours()` annotated `list[tuple[str, Any]]`, actually
+yields `(type,id)` tuple keys). Runtime behaviour was always correct — the full test suite covered
+it and stayed green. They escaped detection because gate commands piped mypy through `tail -1` and
+I read the summary line without checking the exit code; several "gates PASS" reports therefore
+understated what had actually been verified. Fixed in 60fa5fc (annotation only, zero behaviour
+change). Process fix applied: every gate run now echoes explicit exit codes (`MYPY:$?`, `BANDIT:$?`)
+and the full error list is inspected on any non-zero. Lesson recorded per AGENTS.md §5/§8: a check
+whose output isn't read cannot pass anything.
