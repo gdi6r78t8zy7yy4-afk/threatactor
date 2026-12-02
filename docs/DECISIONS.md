@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-018 — Relationship tier ceilings: three independent caps (P4-03)
+**Status:** Accepted (2026-12-02)
+**Context:** Confidence tiers (confirmed/assessed/suspected) must be constrained so weak evidence classes can never masquerade as established facts, while analysts retain the ability to confirm genuinely corroborated links. ARCHITECTURE §4 mandates rule-tier ceilings and claim caps.
+**Decision:** Three independent, explainable caps: (1) per-edge-type `tier_ceiling` in the versioned registry — max confidence that relationship kind can ever carry (claim types like attributed-to-claim are capped at 'suspected' by definition); (2) rule-minted edges (`created_by LIKE 'rule:%'`) capped at 'suspected' by a DB CHECK — invariant survives any application bug; (3) third-party claims (asserting_party set) capped at 'suspected' in the service. Manual 'confirmed' additionally requires ≥1 evidence reference (422 otherwise).
+**Consequences:** Every refusal returns a specific message naming which cap fired, so analysts see *why* an edge was refused (rule 6). Registry seed uses ceiling='confirmed' for analyst-grade types — rules still cannot exceed suspected. Adding an edge type is a deliberate, versioned migration, not app config.
+
 ## ADR-015 — MITRE ATT&CK content pinned to release tag v20.0 (P3-02)
 **Status:** Accepted (2026-12-02) · source: P3-02 connector design
 **Context:** ATT&CK publishes new STIX bundles continuously under `latest`; an unpinned connector would make technique IDs, versions and mappings non-reproducible across runs and break test fixtures. Technique semantics can also change between releases (revocations, sub-technique splits).
