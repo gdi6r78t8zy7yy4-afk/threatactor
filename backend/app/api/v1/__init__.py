@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.v1.actors import router as actors_router
+from app.api.v1.analytics import router as analytics_router
 from app.api.v1.api_tokens import router as api_tokens_router
 from app.api.v1.assessments import router as assessments_router
 from app.api.v1.assessments import scopes_router as protected_scopes_router
@@ -37,6 +38,7 @@ api_router.include_router(sources_api_router)
 api_router.include_router(techniques_router)
 api_router.include_router(campaigns_router)
 api_router.include_router(attribution_router)
+api_router.include_router(analytics_router)
 api_router.include_router(diamond_router)
 api_router.include_router(correlation_rules_router)
 api_router.include_router(graph_router)

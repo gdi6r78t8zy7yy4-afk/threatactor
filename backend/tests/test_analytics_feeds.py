@@ -9,6 +9,7 @@ rather than vanishing from the overview.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import asyncpg
@@ -91,7 +92,10 @@ async def _actor(db: str, name: str, active: bool = True) -> str:
 async def test_campaign_timeline_bounds_and_archived_exclusion(
     feeds_db: str, app  # type: ignore[no-untyped-def]
 ) -> None:
-    c1 = (await _sql(feeds_db, "INSERT INTO campaign (name) VALUES ('Timeline One') RETURNING id"))[0]["id"]
+    c1_rows = await _sql(
+        feeds_db, "INSERT INTO campaign (name) VALUES ('Timeline One') RETURNING id"
+    )
+    c1 = c1_rows[0]["id"]
     await _sql(feeds_db, "INSERT INTO campaign (name) VALUES ('Timeline Empty')")
     a1 = await _actor(feeds_db, "TL Actor Early")
     a2 = await _actor(feeds_db, "TL Actor Late")
@@ -101,7 +105,7 @@ async def test_campaign_timeline_bounds_and_archived_exclusion(
             feeds_db,
             "INSERT INTO actor_campaign (campaign_id, actor_id, added_at)"
             " VALUES ($1,$2, $3::timestamptz)",
-            str(c1), actor, day,
+            str(c1), actor, datetime.fromisoformat(day).replace(tzinfo=UTC),
         )
 
     cookies = await _login(app, "reader")

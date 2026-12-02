@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.services import (
+    analytics_service,
     attribution_service,
     campaign_service,
     correlation_service,
@@ -719,5 +720,53 @@ async def test_attack_matrix_service_channels_and_deprecated(svc_db: str) -> Non
         cell = body["tactics"][0]["techniques"][0]
         assert cell["channels"] == ["inferred", "observed"]
         assert cell["deprecated"] is True and cell["mapping_count"] == 2
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- analytics feeds
+
+
+async def test_analytics_service_targeting_and_vuln_read_models(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        a_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Analytics A') RETURNING id"
+        )
+        a = str(a_rows[0]["id"])
+        g_rows = await _sql(
+            svc_db,
+            "INSERT INTO threat_actor (name, is_active) VALUES ('Analytics Gone', false)"
+            " RETURNING id",
+        )
+        gone = str(g_rows[0]["id"])
+        for actor, kind, value in (
+            (a, "country", "US"), (gone, "country", "KP"), (a, "organization", "ACME")
+        ):
+            await _sql(
+                svc_db,
+                "INSERT INTO actor_target (actor_id, target_kind, value) VALUES ($1,$2,$3)",
+                actor, kind, value,
+            )
+
+        summary = await analytics_service.targeting_summary(engine)
+        assert {c["value"]: c["count"] for c in summary["countries"]} == {"US": 1}
+        assert summary["sectors"] == []  # organization kind not part of the geo feed
+
+        await _sql(
+            svc_db,
+            "INSERT INTO known_vulnerability (cve_id, name, date_added, ransomware,"
+            " source_name, collected_at) VALUES ('CVE-2026-7777','Svc Vuln',"
+            " '2026-05-01', false, 'other-feed', now())",
+        )
+        page = await analytics_service.list_vulnerabilities(
+            engine, q="svc vuln", ransomware=None, kev=False, limit=10, offset=0
+        )
+        assert page["total"] == 1 and page["items"][0]["kev"] is False
+        assert page["items"][0]["cvss_score"] is None
+
+        none = await analytics_service.list_vulnerabilities(
+            engine, q=None, ransomware=True, kev=None, limit=10, offset=0
+        )
+        assert none["total"] == 0
 
     await _with_engine(svc_db, run)

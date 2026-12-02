@@ -101,6 +101,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/campaigns/timeline": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/campaigns/{campaign_id}": {
     "admin": "allowed",
     "analyst": "allowed",
@@ -174,6 +180,18 @@
     "unauth": "deny_401"
   },
   "GET /api/v1/sources": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/targeting/summary": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/vulnerabilities": {
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "allowed",

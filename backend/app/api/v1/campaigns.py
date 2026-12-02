@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.api.deps import get_engine, require_csrf, require_roles
+from app.schemas.analytics import CampaignTimelinePage
 from app.schemas.campaigns import (
     ActorLink,
     CampaignCreate,
@@ -22,7 +23,7 @@ from app.schemas.campaigns import (
     CampaignUpdate,
     LinkCreate,
 )
-from app.services import auth_service, campaign_service
+from app.services import analytics_service, auth_service, campaign_service
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 
@@ -69,6 +70,15 @@ async def create_campaign(
     await _audit(engine, "campaign.created", principal, str(row["id"]), request,
                  {"name": body.name})
     return CampaignRow.model_validate(row)
+
+
+@router.get("/timeline", response_model=CampaignTimelinePage)
+async def get_campaign_timeline(
+    _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
+    engine: AsyncEngine = Depends(get_engine),
+) -> CampaignTimelinePage:
+    page = await analytics_service.campaign_timeline(engine)
+    return CampaignTimelinePage.model_validate(page)
 
 
 @router.get("/{campaign_id}", response_model=CampaignDetail)
