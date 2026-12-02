@@ -89,6 +89,18 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/diamond-instances": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/diamond-instances/{instance_id}": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/entity-candidates": {
     "admin": "allowed",
     "analyst": "allowed",
@@ -100,6 +112,12 @@
     "analyst": "public",
     "reader": "public",
     "unauth": "public"
+  },
+  "GET /api/v1/killchain-observations": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
   },
   "GET /api/v1/protected-scopes": {
     "admin": "allowed",
@@ -245,6 +263,12 @@
     "reader": "deny_403",
     "unauth": "deny_401"
   },
+  "POST /api/v1/diamond-instances": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
   "POST /api/v1/entity-candidates/scan": {
     "admin": "allowed",
     "analyst": "deny_403",
@@ -266,6 +290,12 @@
   "POST /api/v1/entity-merges/{merge_id}/revert": {
     "admin": "allowed",
     "analyst": "deny_403",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/killchain-observations": {
+    "admin": "allowed",
+    "analyst": "allowed",
     "reader": "deny_403",
     "unauth": "deny_401"
   },

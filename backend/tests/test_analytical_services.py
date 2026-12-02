@@ -8,6 +8,7 @@ calling the services directly against a seeded database.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.services import (
     campaign_service,
     correlation_service,
+    diamond_service,
     relationship_service,
     technique_service,
 )
@@ -386,3 +388,92 @@ async def test_correlation_scan_idempotency_and_suppression(svc_db: str) -> None
         assert ev["inputs"]["campaign_name"] == "Corr Svc Camp"
 
     await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- diamond + killchain
+
+
+async def test_diamond_service_chain_and_observation_branches(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Dia Svc A') RETURNING id"
+        )
+        a = UUID(str(actor_rows[0]["id"]))
+
+        with pytest.raises(ValidationError):  # unresolvable entity type on role link
+            await diamond_service.create_instance(
+                engine, thread_id=None, previous_instance_id=None, confidence="assessed",
+                complexity=2, multi_stage=False, extension=None, user_id=admin,
+                roles=[{"role": "victim", "entity_type": "infrastructure",
+                        "entity_id": str(a)}],
+            )
+
+        with pytest.raises(NotFoundError):  # unknown previous instance
+            await diamond_service.create_instance(
+                engine, thread_id=None, previous_instance_id=UUID(int=31),
+                confidence="assessed", complexity=2, multi_stage=False, extension=None,
+                user_id=admin,
+                roles=[{"role": "adversary", "entity_type": "threat_actor", "entity_id": str(a)}],
+            )
+
+        head = await diamond_service.create_instance(
+            engine, thread_id=None, previous_instance_id=None, confidence="suspected",
+            complexity=2, multi_stage=True, extension="initial cut", user_id=admin,
+            roles=[{"role": "adversary", "entity_type": "threat_actor", "entity_id": str(a)}],
+        )
+        hid = UUID(str(head["id"]))
+
+        with pytest.raises(ValidationError):  # cross-thread chaining refused
+            await diamond_service.create_instance(
+                engine, thread_id=UUID(int=32), previous_instance_id=hid,
+                confidence="assessed", complexity=3, multi_stage=False, extension=None,
+                user_id=admin,
+                roles=[{"role": "adversary", "entity_type": "threat_actor", "entity_id": str(a)}],
+            )
+
+        # Chaining without explicit thread inherits the predecessor's thread.
+        link = await diamond_service.create_instance(
+            engine, thread_id=None, previous_instance_id=hid, confidence="assessed",
+            complexity=3, multi_stage=False, extension=None, user_id=admin,
+            roles=[{"role": "adversary", "entity_type": "threat_actor", "entity_id": str(a)}],
+        )
+        assert link["thread_id"] == head["thread_id"]
+
+        page = await diamond_service.list_instances(engine, thread_id=UUID(str(head["thread_id"])))
+        assert [i["id"] for i in page["items"]] == [head["id"], link["id"]]  # oldest first
+
+        with pytest.raises(NotFoundError):
+            await diamond_service.get_instance(engine, UUID(int=33))
+
+        # Kill chain: seen-order violation and unknown subject.
+        with pytest.raises(ValidationError):
+            await diamond_service.create_observation(
+                engine, subject_type="threat_actor", subject_id=a, stage="delivery",
+                observation_state="observed", observability_note=None,
+                first_seen=datetime(2026, 11, 5, tzinfo=UTC),
+                last_seen=datetime(2026, 11, 1, tzinfo=UTC),
+                uncertainty=None, defensive_intervention=None, user_id=admin,
+            )
+
+        with pytest.raises(NotFoundError):
+            await diamond_service.create_observation(
+                engine, subject_type="threat_actor", subject_id=UUID(int=34),
+                stage="delivery", observation_state="observed", observability_note=None,
+                first_seen=None, last_seen=None, uncertainty=None,
+                defensive_intervention=None, user_id=admin,
+            )
+
+        obs = await diamond_service.create_observation(
+            engine, subject_type="threat_actor", subject_id=a, stage="installation",
+            observation_state="absent", observability_note="no telemetry window",
+            first_seen=None, last_seen=None, uncertainty=None,
+            defensive_intervention="blocklist pushed", user_id=admin,
+        )
+        assert obs["observation_state"] == "absent"
+
+        got = await diamond_service.list_observations(
+            engine, subject_id=a, observation_state_filter="absent"
+        )
+        assert [o["id"] for o in got["items"]] == [obs["id"]]
