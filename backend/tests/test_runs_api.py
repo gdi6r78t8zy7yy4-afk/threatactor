@@ -169,10 +169,13 @@ async def test_trigger_denied_for_non_admin_and_audited(
                 "/api/v1/collection-runs/mitre_attack/trigger", cookies=cookies, headers=hdrs
             )
             assert resp.status_code == 403, resp.text
+    # Denials are audited at the authorisation layer (deps.require_roles → authz.denied).
     rows = await _sql(
-        runs_db, "SELECT action FROM audit_log WHERE target_type = 'collection_run'"
+        runs_db,
+        "SELECT actor_user_id FROM audit_log WHERE action='authz.denied'"
+        " AND target_id LIKE '%/collection-runs/%/trigger%'",
     )
-    assert rows, "denied triggers must be audited"
+    assert len(rows) >= 2, "both denied trigger attempts must be audited"
 
 
 async def test_trigger_unknown_connector_404(app) -> None:  # type: ignore[no-untyped-def]

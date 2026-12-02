@@ -54,6 +54,9 @@ export function ShellLayout() {
             <Link to="/actors" className="text-sky-400 hover:text-sky-300">
               Actors
             </Link>
+            <Link to="/runs" className="text-sky-400 hover:text-sky-300">
+              Ingestion
+            </Link>
             {me.data.role === "admin" && (
               <Link to="/admin/tokens" className="text-sky-400 hover:text-sky-300">
                 API Tokens

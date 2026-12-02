@@ -47,6 +47,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/collection-runs": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/entity-candidates": {
     "admin": "allowed",
     "analyst": "allowed",
@@ -70,6 +76,12 @@
     "analyst": "public",
     "reader": "public",
     "unauth": "public"
+  },
+  "GET /api/v1/sources": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
   },
   "PATCH /api/v1/actors/{actor_id}": {
     "admin": "allowed",
@@ -154,6 +166,12 @@
     "analyst": "public",
     "reader": "public",
     "unauth": "public"
+  },
+  "POST /api/v1/collection-runs/{name}/trigger": {
+    "admin": "allowed",
+    "analyst": "deny_403",
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/entity-candidates/scan": {
     "admin": "allowed",

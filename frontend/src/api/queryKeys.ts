@@ -11,6 +11,8 @@ export const qk = {
   health: { livez: ["health", "livez"] as const, readyz: ["health", "readyz"] as const },
   apiTokens: { all: ["api-tokens"] as const, detail: (id: string) => ["api-tokens", id] as const },
   actors: { all: ["actors"] as const, list: (filters?: Record<string, unknown>) => ["actors", filters ?? {}] as const },
+  collectionRuns: { all: ["collection-runs"] as const },
+  sources: { all: ["sources"] as const },
   actor: {
     detail: (id: string) => ["actor", id] as const,
     assessments: (id: string, includeSuperseded: boolean) =>

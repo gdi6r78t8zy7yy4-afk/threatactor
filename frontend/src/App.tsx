@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ShellLayout } from "./components/ShellLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { RunsPage } from "./pages/RunsPage";
 import { TokensPage } from "./pages/TokensPage";
 import { ActorsPage } from "./pages/ActorsPage";
 import { ActorDetailPage } from "./pages/ActorDetailPage";
@@ -30,6 +31,7 @@ export function App({ initialEntries }: { initialEntries?: string[] }) {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/actors" element={<ActorsPage />} />
           <Route path="/actors/:actorId" element={<ActorDetailPage />} />
+          <Route path="/runs" element={<RunsPage />} />
           <Route path="/admin/tokens" element={<TokensPage />} />
         </Route>
       </Routes>
