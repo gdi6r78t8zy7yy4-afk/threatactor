@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.services import (
+    attribution_service,
     campaign_service,
     correlation_service,
     diamond_service,
@@ -477,3 +478,93 @@ async def test_diamond_service_chain_and_observation_branches(svc_db: str) -> No
             engine, subject_id=a, observation_state_filter="absent"
         )
         assert [o["id"] for o in got["items"]] == [obs["id"]]
+
+
+# --------------------------------------------------------------------------- attribution
+
+
+async def test_attribution_service_validation_and_level_lifecycle(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Att Svc A') RETURNING id"
+        )
+        a = UUID(str(actor_rows[0]["id"]))
+        src_rows = await _sql(
+            svc_db, "INSERT INTO source (publisher, kind) VALUES ('SvcPub','osint')"
+            " RETURNING id"
+        )
+        ev_rows = await _sql(
+            svc_db, "INSERT INTO evidence (summary, source_id) VALUES ('att svc ev', $1)"
+            " RETURNING id", str(src_rows[0]["id"]),
+        )
+        ev = UUID(str(ev_rows[0]["id"]))
+
+        hyps = [{"id": "H1", "label": "one"}, {"id": "H2", "label": "two"}]
+
+        with pytest.raises(NotFoundError):  # unknown subject actor
+            await attribution_service.create(
+                engine, question="Who did it? (unknown actor)", subject_actor_id=UUID(int=41),
+                level="candidate", hypotheses=hyps, ach_matrix=None,
+                alternatives_considered=None, evidence_ids=[], analyst_id=admin,
+            )
+
+        with pytest.raises(ValidationError):  # duplicate hypothesis ids
+            await attribution_service.create(
+                engine, question="Who did it? (dup hyps)", subject_actor_id=a,
+                level="candidate",
+                hypotheses=[{"id": "H1", "label": "one"}, {"id": "H1", "label": "dup"}],
+                ach_matrix=None, alternatives_considered=None, evidence_ids=[], analyst_id=admin,
+            )
+
+        with pytest.raises(ValidationError):  # matrix rates undeclared hypothesis
+            await attribution_service.create(
+                engine, question="Who did it? (ghost rating)", subject_actor_id=a,
+                level="candidate", hypotheses=hyps,
+                ach_matrix={"rows": [{"ratings": {"H7": "consistent"}}]},
+                alternatives_considered=None, evidence_ids=[], analyst_id=admin,
+            )
+
+        with pytest.raises(NotFoundError):  # matrix evidence_ref does not exist
+            await attribution_service.create(
+                engine, question="Who did it? (ghost ref)", subject_actor_id=a,
+                level="candidate", hypotheses=hyps,
+                ach_matrix={"rows": [{"evidence_ref": str(UUID(int=42)), "ratings": {}}]},
+                alternatives_considered=None, evidence_ids=[], analyst_id=admin,
+            )
+
+        with pytest.raises(NotFoundError):  # attached evidence does not exist
+            await attribution_service.create(
+                engine, question="Who did it? (ghost ev)", subject_actor_id=a,
+                level="candidate", hypotheses=hyps, ach_matrix=None,
+                alternatives_considered=None, evidence_ids=[UUID(int=43)], analyst_id=admin,
+            )
+
+        st = await attribution_service.create(
+            engine, question="Who did it? (valid)", subject_actor_id=a, level="candidate",
+            hypotheses=hyps, ach_matrix={"rows": [{"evidence_ref": str(ev), "ratings": {
+                "H1": "consistent"}}]},
+            alternatives_considered="none", evidence_ids=[ev], analyst_id=admin,
+        )
+        sid = UUID(str(st["id"]))
+
+        with pytest.raises(ValidationError):  # level change without rationale
+            await attribution_service.set_level(engine, sid, "reasonable", None)
+
+        leveled = await attribution_service.set_level(
+            engine, sid, "reasonable", "corroboration"
+        )
+        assert leveled["level"] == "reasonable"
+
+        with pytest.raises(NotFoundError):  # level change on unknown statement
+            await attribution_service.set_level(engine, UUID(int=44), "confident", "why")
+
+        page = await attribution_service.list_statements(engine, actor_id=a)
+        assert any(UUID(str(s["id"])) == sid for s in page["items"])
+        other = await attribution_service.list_statements(
+            engine, actor_id=UUID(int=45)
+        )
+        assert all(UUID(str(s["id"])) != sid for s in other["items"])
+
+    await _with_engine(svc_db, run)

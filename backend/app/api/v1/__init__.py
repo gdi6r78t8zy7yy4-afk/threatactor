@@ -8,6 +8,7 @@ from app.api.v1.actors import router as actors_router
 from app.api.v1.api_tokens import router as api_tokens_router
 from app.api.v1.assessments import router as assessments_router
 from app.api.v1.assessments import scopes_router as protected_scopes_router
+from app.api.v1.attribution import router as attribution_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.campaigns import router as campaigns_router
 from app.api.v1.correlation_rules import router as correlation_rules_router
@@ -33,6 +34,7 @@ api_router.include_router(runs_router)
 api_router.include_router(sources_api_router)
 api_router.include_router(techniques_router)
 api_router.include_router(campaigns_router)
+api_router.include_router(attribution_router)
 api_router.include_router(diamond_router)
 api_router.include_router(correlation_rules_router)
 api_router.include_router(relationships_router)

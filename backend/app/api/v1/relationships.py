@@ -66,6 +66,16 @@ async def list_relationships(
     return RelationshipPage.model_validate(page)
 
 
+@router.get("/{relationship_id}", response_model=RelationshipRow)
+async def get_relationship(
+    relationship_id: UUID,
+    _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
+    engine: AsyncEngine = Depends(get_engine),
+) -> RelationshipRow:
+    row = await relationship_service.get_one(engine, relationship_id)
+    return RelationshipRow.model_validate(row)
+
+
 @router.post("", response_model=RelationshipRow, status_code=status.HTTP_201_CREATED)
 async def create_relationship(
     body: RelationshipCreate,
