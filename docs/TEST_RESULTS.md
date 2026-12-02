@@ -41,5 +41,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P3-07 ingestion health (API + UI) | `pytest tests/test_runs_api.py -q`; authz matrix; `vitest run --coverage` | red 7 fail/1 pass + 6 UI fail → green 8 passed; matrix 151 passed w/ 3 new routes declared; Runs UI 6 passed; regression 357 passed/3 skipped; gate PASS — commits 47c893a/19f8ad0 |
 
+| 2026-12-02 | P4-01 technique mappings (API) | `pytest tests/test_technique_mappings.py -q`; authz matrix; full regression + coverage gate | red 5 fail/1 pass → green 6 passed; matrix 161 passed w/ 3 new routes declared; regression 375 passed/3 skipped; gate PASS — commits d578011/f340a9c |
+
 ## History
 - 2026-12-01 File created.
