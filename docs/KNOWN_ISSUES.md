@@ -80,3 +80,8 @@ artifact plumbing and the gitleaks binary install step; treat first green run as
 `check_coverage.py --baseline` semantics (strict: any drop below baseline fails; equal passes) are
 unit-tested, but the artifact round-trip (main emits → PR downloads) only exercises on GitHub.
 Until then local runs use floors only unless `.coverage-baseline.json` is present.
+
+## KI-014 — assessment.weights_version is a placeholder, not an FK (Minor, Open)
+P2-02 ships `weights_version` as a nullable integer. The FK to the weight-set registry lands
+with Phase 4 scoring (ARCHITECTURE §4); until then historical composites cannot be pinned to a
+weight set. Migration 0004 docstring records this; add the FK + backfill in the P4 migration.
