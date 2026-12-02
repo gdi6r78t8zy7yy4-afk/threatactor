@@ -30,5 +30,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-02 | P2-03 actors API (RBAC/search/pagination) | `pytest tests/test_actors_api.py -q`; authz matrix | red 11 failed → green 13 passed; matrix 91 passed; regression 219 — commits 726d02e/c5cc7c4 |
 | 2026-12-02 | P2-04 assessments lineage + protected scopes | `pytest tests/test_assessments_api.py -q`; authz matrix; bandit | red 10 failed → green 12 passed; matrix 26 routes × roles; regression 251 — commits 2a2de34/c42527a/a0720df |
 
+| 2026-12-02 | P2-05 actor UI + api helpers | `vitest run --coverage` | red 9 fail + module-missing → green 36 passed; logic coverage 95.8%; tsc/oxlint/build clean — commits bd2b3de/green |
+
 ## History
 - 2026-12-01 File created.
