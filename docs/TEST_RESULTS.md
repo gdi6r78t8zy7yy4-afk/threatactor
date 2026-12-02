@@ -32,5 +32,12 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P2-05 actor UI + api helpers | `vitest run --coverage` | red 9 fail + module-missing → green 36 passed; logic coverage 95.8%; tsc/oxlint/build clean — commits bd2b3de/green |
 
+| 2026-12-02 | P3-01 connector core (SSRF/policy/run-log) | `pytest tests/test_connector_core.py -q` | red 15 failed → green 21 passed; regression 272 — commits 70cfef8/1b0f94e |
+| 2026-12-02 | P3-02 ATT&CK connector (pinned v20) | `pytest tests/test_mitre_attack.py -q` (+live smoke) | red fixture-parse failures → green incl. idempotent re-run + live vs pinned tag; regression 277 — commits 414e999/78c9b94/aaef129 |
+| 2026-12-02 | P3-03 CISA KEV + advisories | `pytest tests/test_cisa.py -q` (+live KEV smoke) | red → green: skip/garbage semantics, natural-key idempotency, partial/failed run states; regression 285 — commits c61185a/1c952c3 |
+| 2026-12-02 | P3-04 NVD + EPSS enrichment | `pytest tests/test_nvd_epss.py -q` (+bounded live smoke) | red → green: pagination to totalResults, 503 backoff, per-field lineage both directions; regression 294; connectors cov 94.46% — commits 79b42e7/8ec7be6 |
+| 2026-12-02 | P3-05 MISP + TAXII foundation | `pytest tests/test_misp_taxii.py -q`; bandit; live smokes skip/fail policy | red → green: TLP from tags, external_ref idempotency, API-key-absent assertions, malformed bundle rejection; regression 303 passed/3 skipped; connectors cov 94.88% — commits 2175c79/581de1b |
+| 2026-12-02 | P3-06 entity merge queue (API + service tier) | `pytest tests/test_entity_merges.py tests/test_entity_merge_service.py -q`; authz matrix; bandit/mypy | red 9 fail → green 9+5 passed; matrix w/ 5 new routes × roles; regression 337 passed/3 skipped; services cov 90.02% (entity_merge_service 96.5%) — commits c95b3a9/aead0ef |
+
 ## History
 - 2026-12-01 File created.

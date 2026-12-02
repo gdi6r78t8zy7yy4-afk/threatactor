@@ -91,3 +91,13 @@ use yet) — first PR run will confirm that leg.
 P2-02 ships `weights_version` as a nullable integer. The FK to the weight-set registry lands
 with Phase 4 scoring (ARCHITECTURE §4); until then historical composites cannot be pinned to a
 weight set. Migration 0004 docstring records this; add the FK + backfill in the P4 migration.
+
+## KI-015 — Coverage misattribution on HTTP-driven async service tests (Minor, Open)
+During P3-06, statement coverage for `entity_merge_service.py` showed post-await lines as
+uncovered even though a runtime probe proved the code executed (direct-call tests attributed
+correctly; `actor_service` under identical HTTP tests did not). Suspected interaction of
+greenlet/asyncio tracing with this module's call pattern. Practical impact is measurement
+only, never behavior. Mitigation applied: dedicated service-tier tests
+(`tests/test_entity_merge_service.py`) exercise the decision logic directly — module now at
+96.5% regardless. Revisit if other services show the same artifact (compare `--cov` JSON
+executed_lines against probe runs).

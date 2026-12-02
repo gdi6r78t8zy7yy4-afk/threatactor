@@ -4,6 +4,24 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-015 — MITRE ATT&CK content pinned to release tag v20.0 (P3-02)
+**Status:** Accepted (2026-12-02) · source: P3-02 connector design
+**Context:** ATT&CK publishes new STIX bundles continuously under `latest`; an unpinned connector would make technique IDs, versions and mappings non-reproducible across runs and break test fixtures. Technique semantics can also change between releases (revocations, sub-technique splits).
+**Decision:** Fetch only from the pinned tag URL `ATT&CK-v20.0` (enterprise-attack bundle). The connector records each object's STIX `version` and upserts version-guarded: re-ingest creates zero duplicates and updates changed versions only. Live smoke tests target the same pinned URL as fixtures. Upgrading the pin is an explicit repo change (bump constant + refresh fixtures), not a runtime behavior.
+**Consequences:** Deterministic catalog state per release; technique-version awareness available to analysts via stored `version`. Cost: new ATT&CK releases require a deliberate upgrade task. Related dep note: P3-03 promoted `httpx` and `defusedxml` to runtime dependencies (connectors import them in production — defusedxml specifically so RSS parsing blocks XML entity attacks).
+
+## ADR-016 — Connector idempotency via unique NULL `evidence.external_ref` (P3-05)
+**Status:** Accepted (2026-12-02) · source: P3-05 MISP ingestion design
+**Context:** Every connector must be re-runnable without duplicating intelligence records. Natural keys differ per feed (event UUID, CVE id, STIX id), and internal rows have no external key at all — a single generic mechanism was preferred over per-feed dedup tables.
+**Decision:** `evidence.external_ref` TEXT with a partial unique index (NULLs excluded) holds the connector-scoped source key (`misp:<event_uuid>`, etc.). Ingestion uses INSERT … ON CONFLICT DO UPDATE, so re-runs update in place and record counts stay flat. Feeds without stable ids keep their own natural-key upserts (CVE id, STIX id) at the table level.
+**Consequences:** One mechanism serves all evidence-producing connectors; provenance stays intact because source/collected_at are written per row. Residual: external_ref format is a naming convention (`<connector>:<key>`), not DB-enforced — connector code review keeps it consistent.
+
+## ADR-017 — Entity resolution: candidate queue with analyst-approved, reversible merges (P3-06)
+**Status:** Accepted (2026-12-02) · source: P3-06 design; analytical rule 1
+**Context:** Duplicate actors accumulate across connectors and manual entry. Auto-merging from shared aliases/IDs alone violates the attribution-integrity rule (never auto-link actors from weak signals). Analysts need explainable suggestions, not silent data mutation.
+**Decision:** Deterministic detection rules only — external-id match 0.95, name-vs-alias 0.85, shared alias 0.75 (case-insensitive) — producing `entity_candidate` rows whose JSONB evidence lists every rule hit; per-pair score = max. Scans are idempotent via a partial unique index on the actor pair while status='open', and decided pairs are never re-suggested. Approval merges the loser into the older-created winner: loser is archived (`is_active=false`), never deleted; aliases/external-ids move by row id with a full snapshot (including conflict-skipped rows) enabling revert, which flips ids back and un-archives. One merge per candidate. RBAC: analyst+admin read candidates; scan/approve/deny/revert admin-only.
+**Consequences:** Zero auto-attribution risk; every link is inspectable and reversible; audit trail records who merged what and why. Cost: merge/revert logic must maintain snapshot completeness — covered by service-tier tests (conflict-skips, post-merge collisions, error branches).
+
 ## ADR-014 — CI stage topology, tier split and coverage-baseline mechanism (P1-07)
 **Status:** Accepted (2026-12-02)
 **Context:** P1-07 requires ordered blocking gates on a local-model project where `make ci` must reproduce every gate. Tests had no unit/integration boundary; pip-audit cannot re-resolve the ADR-012 redis override; gitleaks filesystem-scan mode flags gitignored dev `.env`.
