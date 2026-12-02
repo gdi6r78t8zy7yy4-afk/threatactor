@@ -59,6 +59,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backend-json", required=True, type=Path)
     parser.add_argument("--frontend-summary", required=True, type=Path)
     parser.add_argument("--baseline", type=Path, default=None)
+    parser.add_argument(
+        "--emit-baseline",
+        type=Path,
+        default=None,
+        help="write current metrics as a baseline JSON (used by the main-branch CI job)",
+    )
     args = parser.parse_args(argv)
 
     backend = _load(args.backend_json, "backend coverage json")
@@ -103,6 +109,11 @@ def main(argv: list[str] | None = None) -> int:
                     f"FAIL: regression — {name} {value:.2f}% below main baseline {float(base):.2f}%"
                 )
                 print(f"  {name}: REGRESSION vs baseline {float(base):.2f}%")
+
+    if args.emit_baseline is not None:
+        payload = {name: value for name, (value, _) in metrics.items() if value is not None}
+        args.emit_baseline.parent.mkdir(parents=True, exist_ok=True)
+        args.emit_baseline.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     if failures:
         for msg in failures:
