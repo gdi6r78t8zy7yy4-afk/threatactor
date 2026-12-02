@@ -17,5 +17,12 @@ export default defineConfig({
     css: false,
     // Playwright specs live in e2e/ and must NOT be collected by vitest (*.spec.ts matches defaults).
     exclude: ["**/node_modules/**", "**/dist/**", "e2e/**"],
+    coverage: {
+      provider: "v8",
+      // P1-07 floor applies to logic modules (API client, auth/session store); UI components
+      // are covered behaviourally through the full-app RTL tests but not floored per-module.
+      include: ["src/api/**", "src/auth/**"],
+      reporter: ["text", "json-summary"],
+    },
   },
 });
