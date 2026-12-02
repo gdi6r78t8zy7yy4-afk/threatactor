@@ -1,0 +1,24 @@
+{
+  "resultsPerPage": 1,
+  "startIndex": 0,
+  "totalResults": 2,
+  "vulnerabilities": [
+    {
+      "cve": {
+        "id": "CVE-2017-0144",
+        "published": "2017-03-14T15:59:00.000",
+        "metrics": {
+          "cvssMetricV31": [
+            {
+              "cvssData": {
+                "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                "baseScore": 8.1
+              },
+              "source": "nvd@nist.gov"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
