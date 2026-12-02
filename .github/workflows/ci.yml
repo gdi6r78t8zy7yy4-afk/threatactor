@@ -72,7 +72,7 @@ jobs:
           cd backend
           COVERAGE_FILE=.coverage.unit uv run pytest -q -m "not integration" --cov=app --cov-report=
       - uses: actions/upload-artifact@v4
-        with: { name: coverage-unit, path: backend/.coverage.unit }
+        with: { name: coverage-unit, path: backend/.coverage.unit, include-hidden-files: true }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci --prefix frontend
@@ -156,7 +156,7 @@ jobs:
           cd backend
           COVERAGE_FILE=.coverage.integration uv run pytest -q -m integration --cov=app --cov-report=
       - uses: actions/upload-artifact@v4
-        with: { name: coverage-integration, path: backend/.coverage.integration }
+        with: { name: coverage-integration, path: backend/.coverage.integration, include-hidden-files: true }
 
   authz-matrix:
     needs: integration
