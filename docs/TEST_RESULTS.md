@@ -19,5 +19,11 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-02 | P1-06 frontend green + gates | `npx vitest run`; `npx tsc -b`; `npx eslint .` | 19 passed; clean; clean — commit 0496895 |
 | 2026-12-02 | P1-06 e2e live-stack smoke | `npx playwright test` (vite preview :4173 → real API, compose) | 4 passed — commit 5c53b52 |
 
+| 2026-12-02 | P1-07 coverage-gate red phase | `pytest tests/test_check_coverage.py -q` | 5 failed / 1 passed (script absent) — commit 1db0378; baseline-emission red 2 failed — eebfb56 |
+| 2026-12-02 | P1-07 coverage-gate green | `pytest tests/test_check_coverage.py -q`; ruff | 6 passed → 8 passed after --emit-baseline; clean — commits 7ef07f2, fedf463 |
+| 2026-12-02 | P1-07 tier split + full regression | `pytest -q -m "not integration"` / `-m integration`; ruff app+scripts+tests; mypy --strict | 58 passed (no services) / 70 passed vs test stack; all clean — commit 6b6c180 |
+| 2026-12-02 | P1-07 unlisted-route gate proof | add probe route → `make authz-matrix` → revert → rerun | 2 failed (undeclared/stale drift on GET /api/v1/__ci_gate_probe__) → 43 passed after revert |
+| 2026-12-02 | P1-07 full local CI reproduction | `make ci` (all stages, ephemeral compose test stack) | all gates green: unit 58, alembic-fresh 11, integration 70, authz-matrix 43, security clean (bandit/pip-audit/npm audit/gitleaks 49 commits), coverage overall 88.59 / services 99.08 / frontend-logic 98.14 |
+
 ## History
 - 2026-12-01 File created.

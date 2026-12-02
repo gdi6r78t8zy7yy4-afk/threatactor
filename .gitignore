@@ -35,3 +35,8 @@ redis-data/
 .idea/
 .vscode/*
 !.vscode/settings.json.example
+# --- coverage artifacts (P1-07) ---
+backend/.coverage*
+backend/coverage.json
+frontend/coverage/
+.coverage-baseline.json

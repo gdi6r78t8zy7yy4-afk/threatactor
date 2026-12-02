@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-014 — CI stage topology, tier split and coverage-baseline mechanism (P1-07)
+**Status:** Accepted (2026-12-02)
+**Context:** P1-07 requires ordered blocking gates on a local-model project where `make ci` must reproduce every gate. Tests had no unit/integration boundary; pip-audit cannot re-resolve the ADR-012 redis override; gitleaks filesystem-scan mode flags gitignored dev `.env`.
+**Decision:** (a) pytest marker `integration` splits tiers empirically (58 unit / 70 integration); CI runs `-m "not integration"` then `-m integration` against ephemeral Postgres/Redis service containers pinned to the compose image digests. (b) Stage order lint→typecheck→unit→worker-smoke→alembic-fresh→integration→authz-matrix→security→coverage-gate, chained via `needs:` and mirrored 1:1 in Makefile targets — Makefile is the single source of truth for commands. (c) Coverage floors enforced by `backend/scripts/check_coverage.py` (statement-weighted group aggregation); main pushes emit a baseline artifact (`--emit-baseline`) that PR runs download for strict regression checks; no baseline ⇒ floors only, logged. (d) pip-audit added as dev dep and audits the locked venv directly (`--skip-editable`, no re-resolution). (e) gitleaks runs git-aware over full history with a path allowlist limited to `.env.example` placeholders.
+**Consequences:** CI semantics reproducible offline via `make ci`; tier split must be maintained by convention when adding tests (marker omission defaults to unit — authz-matrix + coverage gate catch most drift); baseline flow unproven until first GitHub run (no remote yet) — tracked as KI-012/KI-013.
+
 ## ADR-012 — arq 0.28 with redis-py 8.2 via uv override-dependency
 **Status:** Accepted (2026-11-30) · source: P1-02 worker image build
 **Context:** Queue choice is arq [ADR-010], but arq 0.28.0 declares `redis[hiredis]<6` while the backend pins `redis==8.2.0` (P1-01). Downgrading redis would regress a dependency another agent pinned and tested; uv cannot resolve both constraints as declared.

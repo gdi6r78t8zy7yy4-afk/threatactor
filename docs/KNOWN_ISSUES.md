@@ -69,3 +69,14 @@ apiJson treats every non-ok /auth/refresh response as a dead family → session-
 redirect. A transient backend 5xx during rotation therefore logs the user out. Deliberate P1-06
 trade-off to guarantee no retry loops against revoked families; refine with status-code
 discrimination (401/403 vs 5xx/backoff) when reliability work lands.
+
+## KI-012 — CI workflow has never executed on GitHub (Minor, Open)
+`.github/workflows/ci.yml` is validated by YAML parse + job-chain inspection and every stage's
+command is proven locally via `make ci` (all green 2026-12-02), but the repo has no remote yet —
+no actual Actions run exists. First push to GitHub must confirm service-container health checks,
+artifact plumbing and the gitleaks binary install step; treat first green run as acceptance evidence.
+
+## KI-013 — Cross-run coverage regression gate unproven until first main push (Minor, Open)
+`check_coverage.py --baseline` semantics (strict: any drop below baseline fails; equal passes) are
+unit-tested, but the artifact round-trip (main emits → PR downloads) only exercises on GitHub.
+Until then local runs use floors only unless `.coverage-baseline.json` is present.
