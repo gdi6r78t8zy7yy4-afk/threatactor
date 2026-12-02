@@ -4,6 +4,18 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-024 — TLP export boundary enforced at three points with one comparator (P6-03)
+**Status:** Accepted (2026-12-02)
+**Context:** Reports cite evidence whose TLP marking can be higher than the report's own, and evidence can be reclassified after a report is drafted. A single check at write time cannot cover drift; checks scattered across render paths invite ad-hoc string compares of marking names.
+**Decision:** One comparator — `app.core.tlp.rank` (TLP:2024 ordering) — defines the boundary everywhere. Three enforcement points: (1) create/update reject references to above-ceiling evidence with 422 naming each offender; (2) publish re-checks under row lock and refuses 409 when drift occurred after drafting — silent dropping at distribution time would hide the problem from the analyst who is accountable for what leaves the platform; (3) every read/render path filters above-ceiling references as defence-in-depth, per-report ceiling on list responses. Down-marking evidence restores eligibility without poisoning stored references.
+**Consequences:** Export paths inherit filtering by reusing `get()` — choosing an output format cannot bypass the boundary. The dedicated suite sweeps all 16 marking pairs against an oracle independent of app code, so a future ad-hoc compare fails there rather than in production.
+
+## ADR-023 — Report lifecycle: publish freezes; references resolve at read time (P6-01/P6-02)
+**Status:** Accepted (2026-12-02)
+**Context:** Reports are the intelligence-cycle output surface. Two integrity demands conflict with naive CRUD: what was distributed must not silently drift, and citations must stay truthful as cited entities evolve (actors get renamed, evidence gets reclassified).
+**Decision:** Published reports are frozen — content edits require an explicit re-draft, and only the author or an admin may re-draft (a same-role peer must not be able to undo a colleague's publication). Section kind (fact/claim/assessment/hypothesis) is mandatory at the pydantic boundary. References store only {entity_type, entity_id} against a closed vocabulary; existence is validated in the write transaction (dangling → 422 naming offenders), while display labels are resolved read-time on every response path and never frozen into body JSONB. A vanished entity renders as "(deleted)" rather than silently dropping the citation from an already-distributed report's history.
+**Consequences:** Storage stays small and drift-free; label staleness is structurally impossible. The cost is a per-read join, acceptable at report volumes. Re-draft authority adds one PermissionDeniedError path asserted in both API and service tiers.
+
 ## ADR-022 — Technique-mapping identity includes provenance (P5-02)
 **Status:** Accepted (2026-12-02)
 **Context:** P4-01 deduped mappings on (actor, technique, tactic). The two-channel matrix feed needs an analyst-asserted and a rule-derived mapping for the same actor/technique/tactic to coexist — otherwise a cell can never honestly show both channels, and the UI would have to pick one provenance to display.
