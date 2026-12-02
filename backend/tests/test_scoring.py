@@ -162,9 +162,10 @@ async def test_threat_score_dimension_breakdown_pinned_to_active(
     # Seed deterministic inputs: 3 technique mappings, 1 accepted edge, 2 recent obs.
     await _sql(
         score_db,
-        "INSERT INTO attack_technique (technique_id, name, matrix) VALUES"
-        " ('T9001','Score Tech A','enterprise'), ('T9002','Score Tech B','enterprise'),"
-        " ('T9003','Score Tech C','enterprise')",
+        "INSERT INTO attack_technique (technique_id, name, matrix, source_name, collected_at)"
+        " VALUES ('T9001','Score Tech A','enterprise','mitre-attack', now()),"
+        " ('T9002','Score Tech B','enterprise','mitre-attack', now()),"
+        " ('T9003','Score Tech C','enterprise','mitre-attack', now())",
     )
     for tid in ("T9001", "T9002", "T9003"):
         await _sql(

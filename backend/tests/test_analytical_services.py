@@ -24,6 +24,7 @@ from app.services import (
     correlation_service,
     diamond_service,
     relationship_service,
+    scoring_service,
     technique_service,
 )
 
@@ -566,5 +567,65 @@ async def test_attribution_service_validation_and_level_lifecycle(svc_db: str) -
             engine, actor_id=UUID(int=45)
         )
         assert all(UUID(str(s["id"])) != sid for s in other["items"])
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- scoring
+
+
+async def test_scoring_service_validation_and_honest_nulls(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        with pytest.raises(ValidationError):  # missing dimension key
+            await scoring_service.create_weight_set(
+                engine, weights={"capability": 0.5}, activate=False, user_id=admin
+            )
+        with pytest.raises(ValidationError):  # unknown key rejected — vocabulary is closed
+            await scoring_service.create_weight_set(
+                engine,
+                weights={"capability": 0.2, "intent": 0.2, "opportunity": 0.2,
+                         "target_relevance": 0.2, "activity": 0.2, "vibes": 0.2},
+                activate=False, user_id=admin,
+            )
+        with pytest.raises(ValidationError):  # out-of-range weight
+            await scoring_service.create_weight_set(
+                engine,
+                weights={"capability": 1.5, "intent": 0.2, "opportunity": 0.2,
+                         "target_relevance": 0.2, "activity": 0.2},
+                activate=False, user_id=admin,
+            )
+
+        active = await scoring_service.active_weight_set(engine)
+        assert int(active["version"]) == 1
+
+        ws2 = await scoring_service.create_weight_set(
+            engine,
+            weights={"capability": 0.4, "intent": 0.2, "opportunity": 0.2,
+                     "target_relevance": 0.1, "activity": 0.1},
+            activate=True, user_id=admin,
+        )
+        assert ws2["version"] == 2 and ws2["is_active"] is True
+        assert int((await scoring_service.active_weight_set(engine))["version"]) == 2
+
+        page = await scoring_service.list_weight_sets(engine)
+        assert [w["version"] for w in page["items"]] == [1, 2]
+        assert sum(1 for w in page["items"] if w["is_active"]) == 1
+
+        # Scoring: unknown actor 404; empty record → honest nulls everywhere.
+        with pytest.raises(NotFoundError):
+            await scoring_service.threat_score(engine, UUID(int=51))
+
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Score Svc A') RETURNING id"
+        )
+        a = UUID(str(actor_rows[0]["id"]))
+        result = await scoring_service.threat_score(engine, a)
+        assert result["weights_version"] == 2
+        dims = {d["name"]: d for d in result["dimensions"]}
+        assert all(dims[n]["score"] is None for n in
+                   ("capability", "intent", "opportunity", "target_relevance", "activity"))
+        assert all(len(d["rationale"]) > 10 for d in dims.values())
 
     await _with_engine(svc_db, run)

@@ -193,9 +193,12 @@ def test_assessment_audit_fields_required(ea_db: str) -> None:
     aid = _actor(ea_db, "Assessed Actor")
     missing_field_cases = [
         # each omits exactly one mandatory audit field
-        "INSERT INTO assessment (actor_id, rationale, confidence) VALUES ($1, 'r', 'probable')",
-        "INSERT INTO assessment (actor_id, statement, confidence) VALUES ($1, 's', 'probable')",
-        "INSERT INTO assessment (actor_id, statement, rationale) VALUES ($1, 's', 'r')",
+        "INSERT INTO assessment (actor_id, weights_version, rationale, confidence)"
+        " VALUES ($1, 1, 'r', 'probable')",
+        "INSERT INTO assessment (actor_id, weights_version, statement, confidence)"
+        " VALUES ($1, 1, 's', 'probable')",
+        "INSERT INTO assessment (actor_id, weights_version, statement, rationale)"
+        " VALUES ($1, 1, 's', 'r')",
     ]
     for stmt in missing_field_cases:
         with pytest.raises(asyncpg.NotNullViolationError):
@@ -207,8 +210,8 @@ def test_assessment_ic_confidence_enum_enforced(ea_db: str) -> None:
     with pytest.raises(asyncpg.InvalidTextRepresentationError):
         _exec(
             ea_db,
-            "INSERT INTO assessment (actor_id, statement, rationale, confidence) "
-            "VALUES ($1, 's', 'r', $2)",
+            "INSERT INTO assessment (actor_id, weights_version, statement, rationale, confidence) "
+            "VALUES ($1, 1, 's', 'r', $2)",
             aid,
             "pretty_sure",  # not on the IC scale
         )
@@ -219,8 +222,8 @@ def test_assessor_type_enum_and_null_author_for_rule(ea_db: str) -> None:
     author = _user(ea_db, "assessor@example.invalid")
     human = _sql(
         ea_db,
-        "INSERT INTO assessment (actor_id, statement, rationale, confidence, "
-        "assessor_type, author_id) VALUES ($1, 's', 'r', 'probable', 'human', $2) "
+        "INSERT INTO assessment (actor_id, weights_version, statement, rationale, confidence, "
+        "assessor_type, author_id) VALUES ($1, 1, 's', 'r', 'probable', 'human', $2) "
         "RETURNING assessor_type",
         aid,
         author,
@@ -229,16 +232,17 @@ def test_assessor_type_enum_and_null_author_for_rule(ea_db: str) -> None:
     # rule-derived assessments carry no author — NULL must be allowed
     rule_author = _one(
         ea_db,
-        "INSERT INTO assessment (actor_id, statement, rationale, confidence, assessor_type) "
-        "VALUES ($1, 's', 'r', 'probable', 'rule') RETURNING author_id",
+        "INSERT INTO assessment (actor_id, weights_version, statement, rationale,"
+        " confidence, assessor_type) VALUES ($1, 1, 's', 'r', 'probable', 'rule')"
+        " RETURNING author_id",
         aid,
     )
     assert rule_author is None
     with pytest.raises(asyncpg.InvalidTextRepresentationError):
         _exec(
             ea_db,
-            "INSERT INTO assessment (actor_id, statement, rationale, confidence, assessor_type) "
-            "VALUES ($1, 's', 'r', 'probable', $2)",
+            "INSERT INTO assessment (actor_id, weights_version, statement, rationale,"
+            " confidence, assessor_type) VALUES ($1, 1, 's', 'r', 'probable', $2)",
             aid,
             "oracle",  # not human|rule
         )
@@ -249,8 +253,8 @@ def test_assessment_author_fk_enforced(ea_db: str) -> None:
     with pytest.raises(asyncpg.ForeignKeyViolationError):
         _exec(
             ea_db,
-            "INSERT INTO assessment (actor_id, statement, rationale, confidence, author_id) "
-            "VALUES ($1, 's', 'r', 'probable', $2)",
+            "INSERT INTO assessment (actor_id, weights_version, statement, rationale,"
+            " confidence, author_id) VALUES ($1, 1, 's', 'r', 'probable', $2)",
             aid,
             "00000000-0000-0000-0000-000000000000",
         )
@@ -260,8 +264,8 @@ def test_supersede_requires_override_reason(ea_db: str) -> None:
     aid = _actor(ea_db, "Lineage Actor")
     first = _one(
         ea_db,
-        "INSERT INTO assessment (actor_id, statement, rationale, confidence) "
-        "VALUES ($1, 'v1', 'r1', 'probable') RETURNING id",
+        "INSERT INTO assessment (actor_id, weights_version, statement, rationale, confidence) "
+        "VALUES ($1, 1, 'v1', 'r1', 'probable') RETURNING id",
         aid,
     )
     # empty / whitespace override_reason must violate the CHECK
@@ -269,16 +273,17 @@ def test_supersede_requires_override_reason(ea_db: str) -> None:
         with pytest.raises(asyncpg.CheckViolationError):
             _exec(
                 ea_db,
-                "INSERT INTO assessment (actor_id, statement, rationale, confidence, "
-                "supersedes_id, override_reason) VALUES ($1, 'v2', 'r2', 'highly_likely', $2, $3)",
+                "INSERT INTO assessment (actor_id, weights_version, statement, rationale,"
+                " confidence, supersedes_id, override_reason)"
+                " VALUES ($1, 1, 'v2', 'r2', 'highly_likely', $2, $3)",
                 aid,
                 first,
                 reason,
             )
     second = _one(
         ea_db,
-        "INSERT INTO assessment (actor_id, statement, rationale, confidence, "
-        "supersedes_id, override_reason) VALUES ($1, 'v2', 'r2', 'highly_likely', $2, $3) "
+        "INSERT INTO assessment (actor_id, weights_version, statement, rationale, confidence, "
+        "supersedes_id, override_reason) VALUES ($1, 1, 'v2', 'r2', 'highly_likely', $2, $3) "
         "RETURNING id",
         aid,
         first,
@@ -291,8 +296,8 @@ def test_assessment_evidence_link_and_fk_enforcement(ea_db: str) -> None:
     aid = _actor(ea_db, "Evidence Linked Actor")
     ass = _one(
         ea_db,
-        "INSERT INTO assessment (actor_id, statement, rationale, confidence) "
-        "VALUES ($1, 's', 'r', 'probable') RETURNING id",
+        "INSERT INTO assessment (actor_id, weights_version, statement, rationale, confidence) "
+        "VALUES ($1, 1, 's', 'r', 'probable') RETURNING id",
         aid,
     )
     ev = _evidence(ea_db)

@@ -19,6 +19,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.relationships import router as relationships_router
 from app.api.v1.runs import router as runs_router
 from app.api.v1.runs import sources_router as sources_api_router
+from app.api.v1.scoring import router as scoring_router
 from app.api.v1.techniques import router as techniques_router
 
 api_router = APIRouter()
@@ -38,3 +39,4 @@ api_router.include_router(attribution_router)
 api_router.include_router(diamond_router)
 api_router.include_router(correlation_rules_router)
 api_router.include_router(relationships_router)
+api_router.include_router(scoring_router)

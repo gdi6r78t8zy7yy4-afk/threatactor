@@ -53,6 +53,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/actors/{actor_id}/threat-score": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/api-tokens": {
     "admin": "allowed",
     "analyst": "deny_403",
@@ -156,6 +162,12 @@
     "unauth": "deny_401"
   },
   "GET /api/v1/sources": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/weight-sets": {
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "allowed",
@@ -342,6 +354,12 @@
     "unauth": "deny_401"
   },
   "POST /api/v1/relationships/{relationship_id}/review": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/weight-sets": {
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "deny_403",

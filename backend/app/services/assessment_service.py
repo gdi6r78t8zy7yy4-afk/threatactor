@@ -99,14 +99,22 @@ async def create_assessment(
             if found["n"] != len(unique_evidence):
                 raise NotFoundError("One or more evidence ids do not exist.")
 
+        # P4-07 / KI-014: every assessment is pinned to the weight set active at creation —
+        # history stays interpretable after later reconfiguration.
+        active_ws = (
+            await conn.execute(
+                text("SELECT version FROM weight_set WHERE is_active")
+            )
+        ).scalar_one()
+
         row = (
             await conn.execute(
                 text(
                     "INSERT INTO assessment (actor_id, statement, rationale, confidence,"
-                    " assessor_type, author_id, supersedes_id, override_reason)"
+                    " assessor_type, author_id, supersedes_id, override_reason, weights_version)"
                     " VALUES (:actor_id, :statement, :rationale,"
                     " CAST(:confidence AS ic_confidence),"""
-                    " 'human', :author_id, :supersedes_id, :override_reason)"
+                    " 'human', :author_id, :supersedes_id, :override_reason, :wv)"
                     " RETURNING id"
                 ),
                 {
@@ -117,6 +125,7 @@ async def create_assessment(
                     "author_id": author_id,
                     "supersedes_id": str(supersedes_id) if supersedes_id else None,
                     "override_reason": override_reason,
+                    "wv": active_ws,
                 },
             )
         ).mappings().one()
