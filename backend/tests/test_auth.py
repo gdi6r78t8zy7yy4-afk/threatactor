@@ -423,7 +423,7 @@ async def test_api_token_list_endpoint(client: AsyncClient) -> None:
         headers={"X-CSRF-Token": jar["csrf_token"]},
         json={"name": "list-probe", "scopes": ["ingest:read"]},
     )
-    assert created.status_code == 200, created.text
+    assert created.status_code == 201, created.text
     plaintext = created.json()["token"]
 
     rows = await client.get(

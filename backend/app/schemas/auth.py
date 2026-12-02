@@ -23,6 +23,14 @@ class ApiTokenCreate(BaseModel):
     scopes: list[str] = Field(default_factory=list, max_length=50)
 
 
+class ApiTokenRow(BaseModel):
+    """List view of an API token — metadata only, no secret material."""
+
+    id: str
+    name: str
+    scopes: list[str]
+
+
 class ApiTokenCreated(BaseModel):
     id: str
     name: str

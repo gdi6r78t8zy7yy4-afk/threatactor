@@ -233,6 +233,19 @@ async def issue_api_token(
         return str(row.scalar_one()), plaintext
 
 
+async def list_api_tokens(engine: AsyncEngine) -> list[dict[str, Any]]:
+    """Active API tokens for admin listing. NEVER selects token_hash — the list view must not
+    expose secret material (P1-06 test asserts no hash/plaintext on the wire)."""
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT id, name, scopes FROM api_tokens WHERE revoked_at IS NULL"
+                " ORDER BY created_at DESC"
+            )
+        )
+        return [dict(r) for r in rows.mappings()]
+
+
 async def authenticate_api_token(engine: AsyncEngine, token: str) -> dict[str, Any]:
     async with engine.connect() as conn:
         row = await conn.execute(
