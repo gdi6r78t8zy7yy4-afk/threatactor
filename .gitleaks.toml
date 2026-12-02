@@ -1,0 +1,5 @@
+# gitleaks config — default rules + allowlist for the committed env TEMPLATE only.
+# Real secrets live in gitignored .env and are never scanned (git-aware mode reads tracked content).
+[allowlist]
+description = "env template carries placeholder values, not secrets"
+paths = ['^\.env\.example$']

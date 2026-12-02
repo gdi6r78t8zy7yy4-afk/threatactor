@@ -1,0 +1,260 @@
+# P1-07 — blocking CI pipeline. Stage order mirrors `make ci` (single source of truth for
+# commands). Any red stage blocks merge. Integration tiers run against ephemeral service
+# containers; the authz matrix suite is its own blocking job; migrations apply to a fresh DB
+# before API integration tests; coverage gate enforces floors + regression vs latest green
+# main run (artifact baseline). Synthetic CI credentials only — TEST_STRATEGY forbids real ones.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Ephemeral, per-run service credentials — synthetic by design (CI-only, never reused).
+  POSTGRES_USER: cici
+  POSTGRES_PASSWORD: ci-synthetic-pw-not-a-secret
+  POSTGRES_PORT: "5432"
+  REDIS_PASSWORD: ci-synthetic-redis-not-a-secret
+  REDIS_PORT: "6379"
+  JWT_SECRET: 0000000000000000000000000000000000000000000000000000000000000000
+  DATABASE_URL: postgresql+asyncpg://cici:ci-synthetic-pw-not-a-secret@127.0.0.1:5432/ci_app
+  REDIS_URL: redis://:ci-synthetic-redis-not-a-secret@127.0.0.1:6379/0
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: ruff (backend incl. tests/scripts)
+        run: cd backend && uv run ruff check app scripts tests
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --prefix frontend
+      - name: oxlint (frontend)
+        run: npm --prefix frontend run lint
+
+  typecheck:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: mypy --strict (app)
+        run: cd backend && uv run mypy
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --prefix frontend
+      - name: tsc -b (frontend)
+        run: cd frontend && npx tsc -b
+
+  unit:
+    needs: typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: backend unit tier (no services)
+        run: |
+          cd backend
+          COVERAGE_FILE=.coverage.unit uv run pytest -q -m "not integration" --cov=app --cov-report=
+      - uses: actions/upload-artifact@v4
+        with: { name: coverage-unit, path: backend/.coverage.unit }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --prefix frontend
+      - name: frontend unit tier (vitest + coverage)
+        run: npm --prefix frontend run test:cov
+      - uses: actions/upload-artifact@v4
+        with: { name: frontend-coverage-summary, path: frontend/coverage/coverage-summary.json }
+
+  worker-smoke:
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: arq worker settings import + registered-jobs smoke
+        run: |
+          cd backend && uv run python -c "from app.workers.settings import WorkerSettings; \
+            assert WorkerSettings.functions, 'no jobs registered'; \
+            print('arq worker OK:', [f.__name__ for f in WorkerSettings.functions])"
+
+  alembic-fresh:
+    needs: worker-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cici" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
+        env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: fresh-DB migration gate (upgrade head + current==head on empty Postgres)
+        run: cd backend && uv run pytest -q tests/test_migrations.py
+
+  integration:
+    needs: alembic-fresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cici" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
+        env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: integration tier vs ephemeral Postgres+Redis
+        run: |
+          cd backend
+          COVERAGE_FILE=.coverage.integration uv run pytest -q -m integration --cov=app --cov-report=
+      - uses: actions/upload-artifact@v4
+        with: { name: coverage-integration, path: backend/.coverage.integration }
+
+  authz-matrix:
+    needs: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cici" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
+        env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: blocking gate — generated role×endpoint authz matrix (every route declared)
+        run: cd backend && uv run pytest -q tests/test_authz.py
+
+  security:
+    needs: authz-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - name: bandit (app)
+        run: cd backend && uv run bandit -c pyproject.toml -r app -q
+      - name: pip-audit (locked venv — avoids re-resolving the ADR-012 redis override)
+        run: cd backend && uv run pip-audit --skip-editable
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --prefix frontend
+      - name: npm audit (high+)
+        run: npm --prefix frontend audit --audit-level=high
+      - name: gitleaks — full history scan (tracked content; .env is never tracked)
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks detect --source . --redact
+
+  coverage-gate:
+    needs: security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.13" }
+      - run: cd backend && uv sync --frozen
+      - uses: actions/download-artifact@v4
+        with: { name: coverage-unit, path: backend/ }
+      - uses: actions/download-artifact@v4
+        with: { name: coverage-integration, path: backend/ }
+      - uses: actions/download-artifact@v4
+        with: { name: frontend-coverage-summary, path: frontend/coverage/ }
+      - name: fetch latest green main baseline (PRs only; first runs have none)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          id=$(gh run list --workflow=ci.yml --branch main --status success -L 1 \
+               --json databaseId -q '.[0].databaseId')
+          gh run download "$id" -n coverage-baseline
+      - name: combine tiers + enforce floors and regression
+        run: |
+          cd backend
+          uv run python -m coverage combine .coverage.unit .coverage.integration
+          uv run python -m coverage json -o coverage.json
+          args=""
+          if [ -f ../.coverage-baseline.json ]; then args="--baseline ../.coverage-baseline.json"; else echo "no baseline artifact — regression check skipped (floors still enforced)"; fi
+          uv run python scripts/check_coverage.py \
+            --backend-json coverage.json \
+            --frontend-summary ../frontend/coverage/coverage-summary.json $args
+      - name: publish new baseline from green main (consumed by later PR runs)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          cd backend && uv run python scripts/check_coverage.py \
+            --backend-json coverage.json \
+            --frontend-summary ../frontend/coverage/coverage-summary.json \
+            --emit-baseline ../.coverage-baseline.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with: { name: coverage-baseline, path: .coverage-baseline.json }
