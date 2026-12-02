@@ -10,5 +10,10 @@ export const qk = {
   auth: { me: ["auth", "me"] as const },
   health: { livez: ["health", "livez"] as const, readyz: ["health", "readyz"] as const },
   apiTokens: { all: ["api-tokens"] as const, detail: (id: string) => ["api-tokens", id] as const },
-  // Phase 2+ domain resources follow the same shape: actors.list(filters), actor.detail(id)…
+  actors: { all: ["actors"] as const, list: (filters?: Record<string, unknown>) => ["actors", filters ?? {}] as const },
+  actor: {
+    detail: (id: string) => ["actor", id] as const,
+    assessments: (id: string, includeSuperseded: boolean) =>
+      ["actor", id, "assessments", includeSuperseded] as const,
+  },
 } as const;

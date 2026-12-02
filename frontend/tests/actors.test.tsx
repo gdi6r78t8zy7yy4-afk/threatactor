@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 
 import { server } from "./server";
 import { renderApp, u } from "./utils";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 
 // P2-05 actor management UI contract (red-first): list + search against the real API shape,
 // role-aware mutation controls, create-form validation errors surfaced from the envelope, and
@@ -64,7 +64,7 @@ describe("actor list page", () => {
 
     const box = await screen.findByRole("searchbox");
     await u.clear(box);
-    await u.type(box, "apt", { delay: 0 });
+    await u.type(box, "apt");
 
     // Debounced refetch must include the term.
     await waitFor(() => expect(calls.some((c) => c.includes("search=apt"))));
@@ -98,11 +98,13 @@ describe("actor list page", () => {
   it("reader sees NO create control; analyst does", async () => {
     authedAs("reader");
     actorsHandler();
-    renderApp("/actors");
+    const first = renderApp("/actors");
     await screen.findByText("APT Example");
     expect(screen.queryByRole("button", { name: /new actor/i })).not.toBeInTheDocument();
 
-    // Second render as analyst — role-aware control appears.
+    // Re-render as analyst — role-aware control appears. Unmount first: the session store is a
+    // global singleton, so two live shells would fight over one principal.
+    first.unmount();
     authedAs("analyst");
     actorsHandler();
     renderApp("/actors");
@@ -193,11 +195,13 @@ describe("actor detail page", () => {
     // Provenance: source name must be visible next to the alias (rule 4).
     expect(await screen.findByText(/Vendor A Report/)).toBeInTheDocument();
 
-    // Assessment lineage fields per acceptance criteria.
-    expect(await screen.findByText("Targets energy sector.")).toBeInTheDocument();
-    expect(screen.getByText("Two corroborated reports.")).toBeInTheDocument();
-    expect(screen.getByText(/probable/i)).toBeInTheDocument();
-    expect(screen.getByText(/analyst@acme\.example/)).toBeInTheDocument();
+    // Assessment lineage fields per acceptance criteria — scoped to the assessments section so
+    // the shell header (user email) can't collide with the author line.
+    const assessSection = await screen.findByRole("region", { name: /assessments/i });
+    expect(within(assessSection).getByText("Targets energy sector.")).toBeInTheDocument();
+    expect(within(assessSection).getByText("Two corroborated reports.")).toBeInTheDocument();
+    expect(within(assessSection).getByText(/probable/i)).toBeInTheDocument();
+    expect(within(assessSection).getByText(/analyst@acme\.example/)).toBeInTheDocument();
     // TLP marking preserved end-to-end in evidence refs (rule 5).
     expect(screen.getByText(/AMBER/)).toBeInTheDocument();
   });
@@ -228,6 +232,6 @@ describe("actor detail page", () => {
     await u.click(screen.getByRole("button", { name: /^save$/i }));
 
     await waitFor(() => expect(posted).not.toBeNull());
-    expect((posted as Record<string, unknown>).statement).toBe("New judgement.");
+    expect((posted as unknown as Record<string, unknown>).statement).toBe("New judgement.");
   });
 });

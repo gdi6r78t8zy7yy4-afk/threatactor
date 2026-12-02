@@ -51,6 +51,9 @@ export function ShellLayout() {
           <h1 className="text-xl font-semibold">Threat Actor Platform</h1>
           <nav className="flex items-center gap-4" aria-label="primary">
             {/* Role-aware nav: admin actions only for admins (tested in tests/shell.test.tsx). */}
+            <Link to="/actors" className="text-sky-400 hover:text-sky-300">
+              Actors
+            </Link>
             {me.data.role === "admin" && (
               <Link to="/admin/tokens" className="text-sky-400 hover:text-sky-300">
                 API Tokens

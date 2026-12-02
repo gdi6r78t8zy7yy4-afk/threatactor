@@ -6,6 +6,8 @@ import { ShellLayout } from "./components/ShellLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { TokensPage } from "./pages/TokensPage";
+import { ActorsPage } from "./pages/ActorsPage";
+import { ActorDetailPage } from "./pages/ActorDetailPage";
 
 /**
  * `initialEntries` switches to MemoryRouter for tests; production uses BrowserRouter.
@@ -26,6 +28,8 @@ export function App({ initialEntries }: { initialEntries?: string[] }) {
         <Route path="/login" element={<LoginPage />} />
         <Route element={<ShellLayout />}>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/actors" element={<ActorsPage />} />
+          <Route path="/actors/:actorId" element={<ActorDetailPage />} />
           <Route path="/admin/tokens" element={<TokensPage />} />
         </Route>
       </Routes>
