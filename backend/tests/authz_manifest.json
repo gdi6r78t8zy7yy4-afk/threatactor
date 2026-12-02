@@ -1,8 +1,26 @@
 {
+  "DELETE /api/v1/actors/{actor_id}/aliases/{alias_id}": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
   "DELETE /api/v1/api-tokens/{token_id}": {
     "unauth": "deny_401",
     "reader": "deny_403",
     "analyst": "deny_403",
+    "admin": "allowed"
+  },
+  "GET /api/v1/actors": {
+    "unauth": "deny_401",
+    "reader": "allowed",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "GET /api/v1/actors/{actor_id}": {
+    "unauth": "deny_401",
+    "reader": "allowed",
+    "analyst": "allowed",
     "admin": "allowed"
   },
   "GET /api/v1/api-tokens": {
@@ -28,6 +46,60 @@
     "reader": "public",
     "analyst": "public",
     "admin": "public"
+  },
+  "PATCH /api/v1/actors/{actor_id}": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/aliases": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/archive": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "deny_403",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/capabilities": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/external-ids": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/motivations": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/restore": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "deny_403",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/targets": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
   },
   "POST /api/v1/api-tokens": {
     "unauth": "deny_401",

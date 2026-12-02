@@ -133,8 +133,39 @@ PAYLOADS: dict[str, dict[str, object]] = {
         "json": {"email": "matrix-admin@acme.example", "password": "Matrix-Admin-Pw1!"}
     },
     "POST /api/v1/api-tokens": {"json": {"name": "matrix-probe", "scopes": ["ingest:read"]}},
+    "POST /api/v1/actors": {"json": {"name": f"Matrix Probe Actor {uuid.uuid4()}"}},
     "DELETE /api/v1/api-tokens/{token_id}": {
         "path_sub": {"token_id": str(uuid.uuid4())},
+    },
+    # Actor routes (P2-03): random ids ⇒ authz layer must pass through to a 404, never 401/403.
+    "PATCH /api/v1/actors/{actor_id}": {
+        "path_sub": {"actor_id": str(uuid.uuid4())},
+        "json": {"description": "matrix probe"},
+    },
+    "POST /api/v1/actors/{actor_id}/archive": {"path_sub": {"actor_id": str(uuid.uuid4())}},
+    "POST /api/v1/actors/{actor_id}/restore": {"path_sub": {"actor_id": str(uuid.uuid4())}},
+    "POST /api/v1/actors/{actor_id}/aliases": {
+        "path_sub": {"actor_id": str(uuid.uuid4())},
+        "json": {"alias": "matrix-alias", "source_name": "Matrix probe"},
+    },
+    "DELETE /api/v1/actors/{actor_id}/aliases/{alias_id}": {
+        "path_sub": {"actor_id": str(uuid.uuid4()), "alias_id": str(uuid.uuid4())},
+    },
+    "POST /api/v1/actors/{actor_id}/external-ids": {
+        "path_sub": {"actor_id": str(uuid.uuid4())},
+        "json": {"scheme": "matrix", "value": "probe"},
+    },
+    "POST /api/v1/actors/{actor_id}/motivations": {
+        "path_sub": {"actor_id": str(uuid.uuid4())},
+        "json": {"motivation": "espionage", "status": "unknown"},
+    },
+    "POST /api/v1/actors/{actor_id}/targets": {
+        "path_sub": {"actor_id": str(uuid.uuid4())},
+        "json": {"target_kind": "sector", "value": "energy"},
+    },
+    "POST /api/v1/actors/{actor_id}/capabilities": {
+        "path_sub": {"actor_id": str(uuid.uuid4())},
+        "json": {"name": "matrix-cap", "tier_confidence": "suspected"},
     },
 }
 

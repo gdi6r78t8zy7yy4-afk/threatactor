@@ -7,7 +7,6 @@ audit hooks. Red-first until the actors router exists.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
 from typing import Any
 
@@ -28,15 +27,12 @@ USERS: list[tuple[str, str, str, str]] = [
 ]
 
 
-def _sql(db: str, stmt: str, *args: Any) -> list[asyncpg.Record]:
-    async def run() -> list[asyncpg.Record]:
-        conn = await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
-        try:
-            return list(await conn.fetch(stmt, *args))
-        finally:
-            await conn.close()
-
-    return asyncio.run(run())
+async def _sql(db: str, stmt: str, *args: Any) -> list[asyncpg.Record]:
+    conn = await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
+    try:
+        return list(await conn.fetch(stmt, *args))
+    finally:
+        await conn.close()
 
 
 @pytest.fixture(scope="module")
@@ -336,10 +332,11 @@ async def test_mutations_and_denials_are_audited(app, actors_db: str) -> None:  
         denied = await _create_actor(ac, rcookies, rheaders, "Denied Audit Actor")
         assert denied.status_code == 403
 
-    actions = {r["action"] for r in _sql(
+    rows = await _sql(
         actors_db,
         "SELECT action FROM audit_log WHERE action IN ('actor.created', 'authz.denied')",
-    )}
+    )
+    actions = {r["action"] for r in rows}
     assert {"actor.created", "authz.denied"} <= actions
 
 

@@ -47,6 +47,14 @@ class NotFoundError(AppError):
     default_message = "The requested resource was not found."
 
 
+class ValidationError(AppError):
+    """Boundary validation that pydantic cannot express (e.g. malformed opaque cursors)."""
+
+    code = ErrorCode.VALIDATION_ERROR
+    status_code = 422
+    default_message = "The request body or parameters failed validation."
+
+
 class ConflictError(AppError):
     code = ErrorCode.CONFLICT
     status_code = 409
