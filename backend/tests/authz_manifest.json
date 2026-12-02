@@ -11,6 +11,12 @@
     "analyst": "deny_403",
     "admin": "allowed"
   },
+  "DELETE /api/v1/protected-scopes/{scope_id}": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "deny_403",
+    "admin": "allowed"
+  },
   "GET /api/v1/actors": {
     "unauth": "deny_401",
     "reader": "allowed",
@@ -18,6 +24,12 @@
     "admin": "allowed"
   },
   "GET /api/v1/actors/{actor_id}": {
+    "unauth": "deny_401",
+    "reader": "allowed",
+    "analyst": "allowed",
+    "admin": "allowed"
+  },
+  "GET /api/v1/actors/{actor_id}/assessments": {
     "unauth": "deny_401",
     "reader": "allowed",
     "analyst": "allowed",
@@ -40,6 +52,12 @@
     "reader": "public",
     "analyst": "public",
     "admin": "public"
+  },
+  "GET /api/v1/protected-scopes": {
+    "unauth": "deny_401",
+    "reader": "allowed",
+    "analyst": "allowed",
+    "admin": "allowed"
   },
   "GET /api/v1/readyz": {
     "unauth": "public",
@@ -69,6 +87,12 @@
     "unauth": "deny_401",
     "reader": "deny_403",
     "analyst": "deny_403",
+    "admin": "allowed"
+  },
+  "POST /api/v1/actors/{actor_id}/assessments": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
     "admin": "allowed"
   },
   "POST /api/v1/actors/{actor_id}/capabilities": {
@@ -124,5 +148,11 @@
     "reader": "public",
     "analyst": "public",
     "admin": "public"
+  },
+  "POST /api/v1/protected-scopes": {
+    "unauth": "deny_401",
+    "reader": "deny_403",
+    "analyst": "allowed",
+    "admin": "allowed"
   }
 }

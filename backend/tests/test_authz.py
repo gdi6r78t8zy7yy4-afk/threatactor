@@ -167,6 +167,21 @@ PAYLOADS: dict[str, dict[str, object]] = {
         "path_sub": {"actor_id": str(uuid.uuid4())},
         "json": {"name": "matrix-cap", "tier_confidence": "suspected"},
     },
+    # Assessments + protected scopes (P2-04)
+    "POST /api/v1/actors/{actor_id}/assessments": {
+        "path_sub": {"actor_id": str(uuid.uuid4())},
+        "json": {
+            "statement": "matrix probe",
+            "rationale": "matrix probe rationale",
+            "confidence": "probable",
+        },
+    },
+    "POST /api/v1/protected-scopes": {
+        "json": {"kind": "organization", "value": f"Matrix Probe Org {uuid.uuid4()}"}
+    },
+    "DELETE /api/v1/protected-scopes/{scope_id}": {
+        "path_sub": {"scope_id": str(uuid.uuid4())},
+    },
 }
 
 

@@ -209,6 +209,7 @@ async def test_supersede_creates_head_and_preserves_history(app) -> None:  # typ
         )
         assert v2r.status_code == 201, v2r.text
         v2 = v2r.json()
+        v2_id = v2["id"]
         assert v2["supersedes_id"] == v1
 
         heads = await ac.get(f"/api/v1/actors/{aid}/assessments", cookies=cookies)
@@ -216,9 +217,9 @@ async def test_supersede_creates_head_and_preserves_history(app) -> None:  # typ
             f"/api/v1/actors/{aid}/assessments?include_superseded=true", cookies=cookies
         )
     head_ids = [a["id"] for a in heads.json()["items"]]
-    assert head_ids == [v2]  # v1 no longer current
+    assert head_ids == [v2_id]  # v1 no longer current
     full_ids = {a["id"]: a for a in full.json()["items"]}
-    assert set(full_ids) == {v1, v2}
+    assert set(full_ids) == {v1, v2_id}
     assert full_ids[v1]["supersedes_id"] is None  # old row immutable: original lineage intact
 
 
