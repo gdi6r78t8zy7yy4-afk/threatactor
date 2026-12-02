@@ -25,6 +25,7 @@ TEST_DB = "threatactors_reports"
 USERS: list[tuple[str, str, str, str]] = [
     ("reports-admin@acme.example", "Reports-Admin-Pw1!", "admin", "GREEN"),
     ("reports-analyst@acme.example", "Reports-Analyst-Pw1!", "analyst", "AMBER"),
+    ("reports-analyst2@acme.example", "Reports-Analyst2-Pw1!", "analyst", "AMBER"),
     ("reports-reader@acme.example", "Reports-Reader-Pw1!", "reader", "CLEAR"),
 ]
 
@@ -55,7 +56,7 @@ async def app():  # type: ignore[no-untyped-def]
 async def _login(app, role: str) -> tuple[dict[str, str], dict[str, str]]:  # type: ignore[no-untyped-def]
     email = f"reports-{role}@acme.example"
     pw = {"admin": "Reports-Admin-Pw1!", "analyst": "Reports-Analyst-Pw1!",
-          "reader": "Reports-Reader-Pw1!"}[role]
+          "analyst2": "Reports-Analyst2-Pw1!", "reader": "Reports-Reader-Pw1!"}[role]
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://rep.test") as ac:
         resp = await ac.post("/api/v1/auth/login", json={"email": email, "password": pw})
         assert resp.status_code == 200, resp.text
@@ -179,3 +180,41 @@ async def test_reader_cannot_write_and_unknown_report_404(rep_db: str, app) -> N
 
         r_missing = await ac.get(f"/api/v1/reports/{uuid4()}", cookies=cookies)
         assert r_missing.status_code == 404
+
+
+async def test_redraft_authority_is_author_or_admin(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    author_cookies, author_hdrs = await _login(app, "analyst")
+    other_cookies, other_hdrs = await _login(app, "analyst2")
+
+    async with _client(app) as ac:
+        created = await ac.post(
+            "/api/v1/reports", cookies=author_cookies, headers=author_hdrs,
+            json=_body(title="Authorship Report"),
+        )
+        rid = created.json()["id"]
+        pub = await ac.post(f"/api/v1/reports/{rid}/publish", cookies=author_cookies,
+                            headers=author_hdrs)
+        assert pub.status_code == 200
+
+        # A different analyst — same role, no authorship — cannot undo publication.
+        stolen = await ac.post(
+            f"/api/v1/reports/{rid}/redraft", cookies=other_cookies, headers=other_hdrs
+        )
+        assert stolen.status_code == 403
+
+        # Admin may; the audit trail records who exercised it.
+        admin_cookies, admin_hdrs = await _login(app, "admin")
+        ok = await ac.post(f"/api/v1/reports/{rid}/redraft", cookies=admin_cookies,
+                           headers=admin_hdrs)
+        assert ok.status_code == 200 and ok.json()["status"] == "draft"
+
+        # Author may re-draft their own.
+        await ac.put(f"/api/v1/reports/{rid}", cookies=author_cookies, headers=author_hdrs,
+                     json=_body(title="Authorship Report"))
+        pub2 = await ac.post(f"/api/v1/reports/{rid}/publish", cookies=author_cookies,
+                             headers=author_hdrs)
+        assert pub2.status_code == 200
+        own = await ac.post(
+            f"/api/v1/reports/{rid}/redraft", cookies=author_cookies, headers=author_hdrs
+        )
+        assert own.status_code == 200
