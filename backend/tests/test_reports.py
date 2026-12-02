@@ -8,6 +8,7 @@ so a published assessment can never silently drift from what was distributed.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any
 from uuid import uuid4
@@ -307,3 +308,92 @@ async def test_dangling_reference_rejected_naming_offender(rep_db: str, app) -> 
         ]
         r2 = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=bad_kind)
         assert r2.status_code == 422
+
+
+# --------------------------------------------------------------------------- export (P6-04)
+
+
+async def _publish_simple(app, cookies, hdrs, title: str = "Exportable") -> str:  # type: ignore[no-untyped-def]
+    async with _client(app) as ac:
+        created = await ac.post(
+            "/api/v1/reports", cookies=cookies, headers=hdrs, json=_body(title=title)
+        )
+        rid = created.json()["id"]
+        pub = await ac.post(f"/api/v1/reports/{rid}/publish", cookies=cookies, headers=hdrs)
+        assert pub.status_code == 200
+    return rid
+
+
+async def test_draft_export_refused_published_only(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    cookies, hdrs = await _login(app, "analyst")
+    async with _client(app) as ac:
+        created = await ac.post(
+            "/api/v1/reports", cookies=cookies, headers=hdrs, json=_body(title="Draft Only")
+        )
+        rid = created.json()["id"]
+        for fmt in ("md", "json"):
+            r = await ac.get(f"/api/v1/reports/{rid}/export?format={fmt}", cookies=cookies)
+            assert r.status_code == 409, f"{fmt}: {r.text}"
+
+
+async def test_markdown_export_banner_sections_refs_and_stability(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    cookies, hdrs = await _login(app, "analyst")
+    actor = await _sql(rep_db, "INSERT INTO threat_actor (name) VALUES ('Export Actor') RETURNING id")
+    aid = str(actor[0]["id"])
+
+    async with _client(app) as ac:
+        created = await ac.post(
+            "/api/v1/reports", cookies=cookies, headers=hdrs, json=_body(title="MD Export")
+        )
+        rid = created.json()["id"]
+        body = _body(title="MD Export")
+        body["sections"][0]["references"] = [{"entity_type": "threat_actor", "entity_id": aid}]
+        await ac.put(f"/api/v1/reports/{rid}", cookies=cookies, headers=hdrs, json=body)
+        await ac.post(f"/api/v1/reports/{rid}/publish", cookies=cookies, headers=hdrs)
+
+        r = await ac.get(f"/api/v1/reports/{rid}/export?format=md", cookies=cookies)
+        assert r.status_code == 200, r.text
+        assert r.headers["content-type"].startswith("text/markdown")
+        lines = r.text.splitlines()
+        assert "TLP:AMBER" in lines[0]  # banner first — a reader sees handling before content
+        assert "# MD Export" in r.text
+        assert "Key judgement" in r.text and "[assessment]" in r.text  # kind labels rendered
+        assert "Export Actor" in r.text and aid in r.text  # refs resolved, ids preserved
+
+        # Deterministic: identical inputs → byte-identical output; no timestamps leak.
+        r2 = await ac.get(f"/api/v1/reports/{rid}/export?format=md", cookies=cookies)
+        assert r2.content == r.content
+        detail = (await ac.get(f"/api/v1/reports/{rid}", cookies=cookies)).json()
+        for ts in (detail["created_at"], detail["published_at"]):
+            assert ts[:19] not in r.text
+
+
+async def test_json_export_structure_and_stability(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    cookies, hdrs = await _login(app, "analyst")
+    rid = await _publish_simple(app, cookies, hdrs, title="JSON Export")
+
+    async with _client(app) as ac:
+        r = await ac.get(f"/api/v1/reports/{rid}/export?format=json", cookies=cookies)
+        assert r.status_code == 200, r.text
+        obj = json.loads(r.text)
+        assert list(obj)[:2] == ["tlp", "title"]  # handling caveat precedes content
+        assert obj["tlp"] == "AMBER" and obj["title"] == "JSON Export"
+        sec = obj["sections"][0]
+        assert sec["kind"] == "assessment" and sec["heading"] == "Key judgement"
+        r2 = await ac.get(f"/api/v1/reports/{rid}/export?format=json", cookies=cookies)
+        assert r2.content == r.content  # byte-stable
+
+
+async def test_export_reader_allowed_and_bad_format_422(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    analyst_cookies, analyst_hdrs = await _login(app, "analyst")
+    rid = await _publish_simple(app, analyst_cookies, analyst_hdrs, title="Reader Export")
+
+    reader_cookies, _ = await _login(app, "reader")
+    async with _client(app) as ac:
+        ok = await ac.get(f"/api/v1/reports/{rid}/export?format=md", cookies=reader_cookies)
+        assert ok.status_code == 200 and "TLP:" in ok.text.splitlines()[0]
+
+        bad = await ac.get(
+            f"/api/v1/reports/{rid}/export?format=pdf", cookies=reader_cookies
+        )
+        assert bad.status_code == 422  # pdf arrives with P6-05 deps, not before
