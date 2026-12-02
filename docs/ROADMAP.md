@@ -42,7 +42,17 @@ EPSS, MISP, TAXII foundation; normalisation → **candidate-only** entity resolu
 Acceptance: ≥4 public sources ingested for real · idempotent dedup proven by re-run test · failed runs recoverable ·
 provenance+reliability on every record · connector tests = recorded fixtures + SSRF/malformed/429 negative fixtures + live smoke each.
 
-## Phase 4 — Analytical engine · NEXT
+## Phase 4 — Analytical engine · DONE (2026-12-02)
+
+Delivered: technique_mapping full granularity (sub-technique FK, tactic/matrix, name snapshots, inference basis,
+deprecated-flag-on-read), campaigns CRUD w/ archive-only removal + provenance links, polymorphic relationship
+core w/ versioned edge-type registry (per-type tier ceilings, DB CHECK rule⇒suspected) and review lifecycle
+(accept/reject/suppress w/ suppression signatures), deterministic correlation scan minting capped suspected
+candidate edges idempotent via partial unique index (ADR-019), diamond_instance phase chains + role links,
+killchain_observation w/ observed|absent|unassessable states, attribution_statement as the ONLY attribution
+surface (ACH matrix write-validated, level-only mutation w/ mandatory audited rationale — ADR-020), weight-set
+registry + per-dimension threat scoring w/ honest nulls and assessment version pinning closing KI-014 (ADR-021).
+Negative tests prove no edge→attribution promotion path. See TASKS History + TEST_RESULTS rows.
 
 TechniqueMapping full granularity (sub-technique/tactic/matrix, name snapshot, deprecation flow, inference basis),
 Diamond role-typed vertices + meta-characteristics + threads, KillChain observation_state, campaigns CRUD/linking,
@@ -52,7 +62,7 @@ Acceptance: end-to-end actor analysis possible · every relationship inspectable
 queue works incl. suppression persistence across runs · negative tests prove no auto-attribution/auto-merge · attribution
 only via AttributionStatement with hypotheses + alternatives.
 
-## Phase 5 — Visualisation
+## Phase 5 — Visualisation · NEXT
 
 Dashboard (react-grid-layout, versioned server-side widget schemas), actor detail workspace tabs, React Flow graph
 with **truncation contract** (`truncated`/`degree_total`, "showing N of M", expand affordance; depth default 2/max 4,

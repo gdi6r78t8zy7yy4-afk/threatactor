@@ -1,4 +1,4 @@
-# Handover — Phase 3 complete (2026-12-02)
+# Handover — Phase 4 complete (2026-12-02)
 
 Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 `docs/TEST_RESULTS.md`. All reviews/acceptances are self-reviewed per ADR-013.
@@ -11,37 +11,45 @@ Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 | 1 — Foundation | DONE — auth/RBAC/audit, compose infra, CI (`make ci` = single source of gate truth), coverage floors |
 | 2 — Actor management | DONE — actor/evidence/assessment domain + APIs + UI, supersede lineage, protected scopes |
 | 3 — Ingestion | DONE — connector core + ATT&CK v20 / CISA KEV+advisories / NVD+EPSS / MISP / TAXII foundation; merge queue; health UI |
-| 4 — Analytical engine | NEXT (see ROADMAP §Phase 4 for scope/acceptance) |
+| 4 — Analytical engine | DONE — technique mappings, campaigns, relationship core + registry, correlation scan, diamond/killchain, attribution statements, weight-set scoring (KI-014 closed) |
+| 5 — Visualisation | NEXT (see ROADMAP §Phase 5 for scope/acceptance) |
 
-## Phase 3 essentials for the next engineer
+## Phase 4 essentials for the next engineer
 
-- **Runner discipline:** `run_connector` (`app/connectors/runner.py`) is the only sanctioned
-  execution path; every run writes exactly one terminal `collection_run` state. New connectors
-  register in `app/connectors/registry.py`; missing operator config must raise
-  `ConnectorNotConfiguredError` (→ HTTP 409), never silently skip.
-- **Idempotency:** evidence rows carry `external_ref` (`<connector>:<key>`, unique NULL — ADR-016);
-  catalog tables use natural-key version-guarded upserts. Re-runs must create zero duplicates —
-  every connector has a re-run test proving it.
-- **ATT&CK is pinned** to release tag v20.0 (ADR-015). Upgrading = deliberate repo change + fixture refresh.
-- **Entity resolution never auto-merges** (ADR-017): candidates carry JSONB rule evidence;
-  approve archives the loser and snapshots moved rows for revert. Merge/revert changes must keep
-  the snapshot complete — service-tier tests in `tests/test_entity_merge_service.py` are the contract.
-- **Test infra:** global hermetic DNS stub in `backend/tests/conftest.py` resolves non-local
-  hostnames to a fixed IP but passes IP literals and localhost through (Redis/Postgres depend on
-  this — do not break it). Live smokes use `skip_without_dns` + `skip_on_unavailable`: skip only
-  when egress is absent, fail hard on bad data. Each integration test module uses its own Redis DB number.
-- **Authz manifest:** any new route requires regeneration (`scripts/gen_authz_manifest.py`, synthetic-env
-  invocation documented in TASKS History) + explicit declaration; the matrix suite blocks undeclared drift.
+- **Three independent confidence caps** (ADR-018): per-edge-type `tier_ceiling` in
+  `edge_type_registry` enforced in service; rule-minted edges ⇒ `suspected` by DB CHECK
+  (`created_by LIKE 'rule:%'`); third-party claims capped at `suspected` via `asserting_party`.
+  Manual `confirmed` requires ≥1 evidence ref. Any new edge type must declare a ceiling.
+- **No auto-attribution, structurally** (ADR-020): `attribution_statement` is the only surface
+  expressing attribution; edges have no promotion verb (negative test asserts accepting an
+  `attributed-to-claim` edge leaves statement count unchanged). Level changes go through
+  POST /{id}/level with mandatory rationale, audited verbatim. Statement fields are immutable.
+- **Scan idempotency** (ADR-019): partial unique index `uq_relationship_rule_pair` + INSERT ON
+  CONFLICT DO NOTHING; scans are stateless and concurrency-safe. Suppression signatures are
+  checked in both orientations — a suppressed pair is never re-minted.
+- **Scoring honesty** (ADR-021): no composite number exists anywhere; dimensions carry formula
+  rationales and nulls for unassessable inputs. Assessments pin `weights_version` at creation —
+  activating a new weight set must never move historical pins (regression test proves it).
+- **Enum naming:** two attribution vocabularies coexist deliberately — `attribution_level`
+  (actor status, since 0001) and `statement_attribution_level` (P4-06 statements). Check for
+  collisions before `CREATE TYPE`.
+- **Test infra (additions):** FastAPI returns 405 only when the path exists with other methods —
+  "no mutation surface" tests need a GET on the path first. Service-tier direct-call tests in
+  `tests/test_analytical_services.py` are the KI-015 mitigation for coverage misattribution on
+  HTTP-driven async services; new services get one there. Raw-SQL seeds must satisfy full NOT NULL
+  surface (e.g. `attack_technique.source_name`, `assessment.weights_version`).
+- **Carried from Phase 3:** runner discipline, external_ref idempotency, ATT&CK pinned v20,
+  candidate-only merges, hermetic DNS stub in conftest, per-module Redis DB numbers, authz
+  manifest regeneration + explicit declaration for every new route.
 
 ## Health at close-out
 
-Backend: 357 tests passed / 3 skipped (live smokes when egress down). ruff/mypy/bandit clean.
-Coverage gate PASS — overall 92.25%, services 89.41%, connectors 94.09%.
+Backend: 510 tests passed / 3 skipped (live smokes when egress down). ruff/mypy/bandit clean.
+Coverage gate PASS — overall 92.87%, services 89.49%, connectors 94.09%.
 Frontend: 42 vitest passed, logic coverage 96.05%; tsc/oxlint/build clean.
-Open minors: KI-004..KI-011, KI-014 (weights FK → Phase 4), KI-015 (coverage attribution artifact). No open criticals.
+Open minors: KI-015 (coverage measurement only), KI-016 (CI PR-side baseline download unexercised).
 
-## Known gaps / next-phase hooks
+## Known operational note
 
-- Manual triggers execute inline in the request; move to arq queue if runs outgrow request timeouts (Phase 4/6 worker work).
-- TAXII is client foundation only — no persistence path yet.
-- `assessment.weights_version` FK + weight-set registry land with Phase 4 scoring (KI-014).
+Git push to GitHub blocked by host DNS outage since P3-04 green; retry automation reschedules
+every 15 min. All Phase 3 close-out + all of Phase 4 is committed locally and safe.

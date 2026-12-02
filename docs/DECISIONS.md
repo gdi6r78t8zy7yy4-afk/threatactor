@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-021 — Threat scoring as a transparent dimension breakdown, never a composite number (P4-07)
+**Status:** Accepted (2026-12-02)
+**Context:** A single "threat score" invites false precision: it collapses capability, intent, opportunity and activity into one figure whose uncertainty is invisible, and it lets weight changes silently rewrite history. The threat-prioritisation standard for this platform requires dimensions to be scored separately with rationale.
+**Decision:** `GET /actors/{id}/threat-score` returns per-dimension scores (0–100 or null) each carrying an explicit formula in its rationale string, plus the active weight set echoed and pinned as `weights_version`. No endpoint anywhere computes a composite. Dimensions with no modelled inputs return **null** with an explanation ("nothing on record", "no organisational target profile configured") — never a fabricated zero, which would read as evidence of absence. Weight sets are versioned and immutable; every assessment row is pinned to the set active at its creation (FK after backfill), so historical judgements stay interpretable after reconfiguration.
+**Consequences:** Prioritisation UIs must render dimensions side by side; any ranking a consumer builds is its own explicit choice from published weights. target_relevance stays null until victimology inputs land — the API admits what it does not know instead of guessing.
+
 ## ADR-020 — Attribution expressed ONLY via attribution_statement (P4-06)
 **Status:** Accepted (2026-12-02)
 **Context:** Analytical rule 1 forbids auto-attribution from shared infrastructure, malware or techniques. Relationship edges and technique mappings can all *support* an attribution argument, but if any of them could be marked 'attributed' directly, the platform would silently encode attribution without hypotheses, alternatives or rationale.

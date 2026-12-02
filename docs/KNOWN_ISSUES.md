@@ -87,10 +87,10 @@ nine stages green including coverage-gate; service-container health checks, arti
 gitleaks install step all verified. PR-side baseline download still unexercised (no PR flow in
 use yet) — first PR run will confirm that leg.
 
-## KI-014 — assessment.weights_version is a placeholder, not an FK (Minor, Open)
-P2-02 ships `weights_version` as a nullable integer. The FK to the weight-set registry lands
-with Phase 4 scoring (ARCHITECTURE §4); until then historical composites cannot be pinned to a
-weight set. Migration 0004 docstring records this; add the FK + backfill in the P4 migration.
+## KI-014 — assessment.weights_version is a placeholder, not an FK (Minor, Closed 2026-12-02)
+Closed by P4-07: migration 0017 creates `weight_set` (versioned, single-active partial unique index) and adds
+`fk_assessment_weights_version` after backfilling historical rows to v1; new assessments are pinned at creation
+by `assessment_service.create_assessment`. Regression proves pins survive activation of newer sets.
 
 ## KI-015 — Coverage misattribution on HTTP-driven async service tests (Minor, Open)
 During P3-06, statement coverage for `entity_merge_service.py` showed post-await lines as
