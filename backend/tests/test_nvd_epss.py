@@ -14,12 +14,12 @@ from pathlib import Path
 import asyncpg
 import httpx
 import pytest
-from app.connectors.epss import EpssConnector, parse_epss_page
-from app.connectors.nvd import NvdConnector, parse_nvd_page
-from db_utils import dsn, fresh_database, pg_params
+from db_utils import dsn, fresh_database, pg_params, skip_on_unavailable, skip_without_dns
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.connectors.epss import EpssConnector, parse_epss_page
 from app.connectors.errors import ConnectorDataError
+from app.connectors.nvd import NvdConnector, parse_nvd_page
 
 pytestmark = pytest.mark.integration
 
@@ -186,7 +186,8 @@ async def test_reingest_idempotent(enrich_db: str) -> None:
 # ------------------------------------------------------------------- live smoke (EPSS)
 
 
-async def test_epss_live_smoke_single_record(enrich_db: str) -> None:
+async def test_epss_live_smoke_single_record(enrich_db: str, live_dns: None) -> None:
+    skip_without_dns("api.first.org")
     async def run(engine):  # type: ignore[no-untyped-def]
         conn = EpssConnector(
             engine,
@@ -195,5 +196,5 @@ async def test_epss_live_smoke_single_record(enrich_db: str) -> None:
         )
         return await conn.collect()
 
-    n = await _with_engine(enrich_db, run)
+    n = await skip_on_unavailable(_with_engine)(enrich_db, run)
     assert n == 1

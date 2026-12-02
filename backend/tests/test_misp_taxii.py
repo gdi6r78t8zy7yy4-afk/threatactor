@@ -15,19 +15,21 @@ from pathlib import Path
 import asyncpg
 import httpx
 import pytest
-from app.connectors.misp import MispConnector, parse_misp_events
-from app.connectors.taxii import TaxiiClient, validate_stix_bundle
 from db_utils import dsn, fresh_database, pg_params
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.connectors.errors import ConnectorDataError
+from app.connectors.misp import MispConnector, parse_misp_events
 from app.connectors.runner import run_connector
+from app.connectors.taxii import TaxiiClient, validate_stix_bundle
 
 pytestmark = pytest.mark.integration
 
 TEST_DB = "threatactors_misp"
 FIX = Path(__file__).parent / "fixtures"
 API_KEY = "sup3r-secret-misp-key-DO-NOT-LOG"
+
+
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +85,7 @@ def _misp_connector(misp_db: str, payload: bytes | None = None) -> MispConnector
 
     return MispConnector(
         create_async_engine(dsn(misp_db)),
-        url="https://misp.example.test",
+        url="https://misp.example.com",
         api_key=API_KEY,
         transport=httpx.MockTransport(handler),
     )
@@ -93,7 +95,7 @@ async def test_misp_ingest_creates_source_and_evidence_with_tlp(misp_db: str) ->
     async def run(engine):  # type: ignore[no-untyped-def]
         conn = MispConnector(
             engine,
-            url="https://misp.example.test",
+            url="https://misp.example.com",
             api_key=API_KEY,
             transport=httpx.MockTransport(
                 lambda r: httpx.Response(200, content=(FIX / "misp_events.json").read_bytes())
@@ -118,7 +120,7 @@ async def test_misp_ingest_creates_source_and_evidence_with_tlp(misp_db: str) ->
     assert clear["tlp_marking"] == "CLEAR"
 
     srcs = await _rows(
-        misp_db, "SELECT publisher, kind FROM source WHERE url = 'https://misp.example.test'"
+        misp_db, "SELECT publisher, kind FROM source WHERE url = 'https://misp.example.com'"
     )
     assert len(srcs) == 1 and srcs[0]["kind"] == "osint"
 
@@ -127,7 +129,7 @@ async def test_misp_reingest_is_idempotent(misp_db: str) -> None:
     async def run(engine):  # type: ignore[no-untyped-def]
         conn = MispConnector(
             engine,
-            url="https://misp.example.test",
+            url="https://misp.example.com",
             api_key=API_KEY,
             transport=httpx.MockTransport(
                 lambda r: httpx.Response(200, content=(FIX / "misp_events.json").read_bytes())
@@ -141,7 +143,7 @@ async def test_misp_reingest_is_idempotent(misp_db: str) -> None:
         "SELECT count(*) AS e FROM evidence WHERE external_ref LIKE 'misp:%'",
     )
     srcs = await _rows(
-        misp_db, "SELECT count(*) AS s FROM source WHERE url = 'https://misp.example.test'"
+        misp_db, "SELECT count(*) AS s FROM source WHERE url = 'https://misp.example.com'"
     )
     assert int(rows[0]["e"]) == 2 and int(srcs[0]["s"]) == 1
 
@@ -152,7 +154,7 @@ async def test_misp_api_key_never_logged_or_stored(misp_db: str, caplog) -> None
     async def run(engine):  # type: ignore[no-untyped-def]
         conn = MispConnector(
             engine,
-            url="https://misp.example.test",
+            url="https://misp.example.com",
             api_key=API_KEY,
             transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"garbage")),
         )
@@ -214,7 +216,7 @@ async def test_taxii_discovery_and_collection_fetch() -> None:
         return httpx.Response(404)
 
     client = TaxiiClient(
-        "https://taxii.example.test/taxii", transport=httpx.MockTransport(handler)
+        "https://taxii.example.com/taxii", transport=httpx.MockTransport(handler)
     )
     info = await client.discover()
     assert info["title"] == "Test TAXII" and len(info["collections"]) == 1
@@ -224,7 +226,7 @@ async def test_taxii_discovery_and_collection_fetch() -> None:
 
 async def test_taxii_discovery_rejects_garbage() -> None:
     client = TaxiiClient(
-        "https://taxii.example.test/taxii",
+        "https://taxii.example.com/taxii",
         transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b'{"junk":1}')),
     )
     with pytest.raises(ConnectorDataError):

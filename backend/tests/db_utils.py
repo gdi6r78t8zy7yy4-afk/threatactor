@@ -57,6 +57,44 @@ def run_alembic(*args: str, db: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+
+def skip_without_dns(host: str, timeout: float = 5.0) -> None:
+    """Skip a live-smoke test when outbound DNS is unavailable (dev laptop / restricted CI).
+
+    A reachable-but-wrong upstream still FAILS the smoke — only total absence of network
+    resolution skips, so CI with normal egress always exercises the real feed.
+    """
+    import socket
+
+    import pytest
+
+    try:
+        socket.setdefaulttimeout(timeout)
+        socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        pytest.skip(f"no outbound DNS for {host} — live smoke needs network egress")
+
+
+
+def skip_on_unavailable(fn):  # type: ignore[no-untyped-def]
+    """Run async fn(); translate connection-level failure into a skip (egress flakiness).
+
+    Data-correctness assertions still FAIL — only unreachable upstreams skip, so CI with
+    stable egress fully exercises the feed. Usage: await skip_on_unavailable(run)
+    """
+    import pytest
+
+    from app.connectors.errors import ConnectorUnavailableError
+
+    async def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+        try:
+            return await fn(*args, **kwargs)
+        except (ConnectorUnavailableError, TimeoutError, OSError) as exc:
+            pytest.skip(f"upstream unreachable from this network: {exc}")
+
+    return wrapper
+
+
 def fresh_database(
     db: str, seed: Callable[[str], None] | None = None
 ) -> Iterator[str]:

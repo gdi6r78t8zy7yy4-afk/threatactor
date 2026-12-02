@@ -14,12 +14,13 @@ from pathlib import Path
 import asyncpg
 import httpx
 import pytest
+from db_utils import dsn, fresh_database, pg_params, skip_on_unavailable, skip_without_dns
+from sqlalchemy.ext.asyncio import create_async_engine
+
 from app.connectors.cisa_advisories import CisaAdvisoriesConnector
 from app.connectors.cisa_kev import CisaKevConnector, parse_kev_bundle
 from app.connectors.errors import ConnectorDataError
 from app.connectors.runner import run_connector
-from db_utils import dsn, fresh_database, pg_params
-from sqlalchemy.ext.asyncio import create_async_engine
 
 pytestmark = pytest.mark.integration
 
@@ -169,11 +170,12 @@ async def test_advisories_garbage_fails_run(cisa_db: str) -> None:
 # --------------------------------------------------------------------------- live smoke
 
 
-async def test_kev_live_smoke(cisa_db: str) -> None:
+async def test_kev_live_smoke(cisa_db: str, live_dns: None) -> None:
+    skip_without_dns("www.cisa.gov")
     async def run(engine):  # type: ignore[no-untyped-def]
         return await run_connector(engine, CisaKevConnector(engine))
 
-    n = await _with_engine(cisa_db, run)
+    n = await skip_on_unavailable(_with_engine)(cisa_db, run)
     assert n > 500  # real KEV catalog is 1200+ entries
     rows = await _rows(
         cisa_db, "SELECT ransomware FROM known_vulnerability WHERE cve_id = 'CVE-2017-0144'"

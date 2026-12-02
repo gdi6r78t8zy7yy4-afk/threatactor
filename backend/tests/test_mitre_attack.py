@@ -14,7 +14,7 @@ from pathlib import Path
 import asyncpg
 import httpx
 import pytest
-from db_utils import dsn, fresh_database, pg_params
+from db_utils import dsn, fresh_database, pg_params, skip_on_unavailable, skip_without_dns
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.connectors.mitre_attack import (
@@ -148,13 +148,14 @@ async def test_reingest_is_idempotent_and_updates_only_changed_versions(mitre_db
 # --------------------------------------------------------------------------- live smoke
 
 
-async def test_live_smoke_pinned_v20_bundle(mitre_db: str) -> None:
+async def test_live_smoke_pinned_v20_bundle(mitre_db: str, live_dns: None) -> None:
     """Proves the pinned release URL still serves a real bundle (acceptance criterion 3)."""
+    skip_without_dns("raw.githubusercontent.com")
     async def run(engine):  # type: ignore[no-untyped-def]
         return await MitreAttackConnector(engine).collect()  # real transport, no mock
 
     assert ATTACK_ENTERPRISE_URL.startswith("https://")
-    n = await _with_engine(mitre_db, run)
+    n = await skip_on_unavailable(_with_engine)(mitre_db, run)
     assert n > 600  # full enterprise catalog is ~1k+ objects
 
     db = await asyncpg.connect(**pg_params(mitre_db))  # type: ignore[arg-type]

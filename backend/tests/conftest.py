@@ -25,6 +25,45 @@ from httpx import ASGITransport, AsyncClient  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.main import create_app  # noqa: E402
 
+_REAL_GETADDRINFO: object = None  # captured at first fixture use, before stubbing
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub DNS for non-local hostnames by default — connector tests with MockTransport must
+    be fully hermetic (no dependence on the machine resolver). IP literals and localhost pass
+    through so Redis/Postgres clients keep working. Guard tests that need specific resolution
+    outcomes monkeypatch getaddrinfo themselves and override this; live smoke tests opt back
+    into real DNS via the `live_dns` fixture."""
+    import ipaddress
+    import socket as _socket
+
+    global _REAL_GETADDRINFO
+    if _REAL_GETADDRINFO is None:
+        _REAL_GETADDRINFO = _socket.getaddrinfo
+    original = _REAL_GETADDRINFO
+
+    def patched(host, port, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if isinstance(host, str):
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                if host != "localhost":
+                    return [(2, 1, 6, "", ("93.184.216.34", port or 0))]
+        assert callable(original)
+        return original(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(_socket, "getaddrinfo", patched)
+
+
+@pytest.fixture
+def live_dns() -> None:
+    """Restore real DNS for genuinely-live smoke tests (they skip without egress)."""
+    import socket as _socket
+
+    assert _REAL_GETADDRINFO is not None
+    _socket.getaddrinfo = _REAL_GETADDRINFO  # type: ignore[assignment]
+
 
 @pytest.fixture(autouse=True)
 def _fresh_settings() -> Iterator[None]:

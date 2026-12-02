@@ -114,6 +114,8 @@ class BaseConnector:
         self.policy = policy or FetchPolicy()
         # Test seam only — production connectors pass no transport and get the default.
         self._transport = transport
+        # Subclass-set auth headers (e.g. MISP API key). Never logged by this module.
+        self._request_headers: dict[str, str] = {}
 
     async def collect(self) -> int:  # pragma: no cover - abstract
         raise NotImplementedError("connectors implement collect(); return records ingested")
@@ -154,6 +156,7 @@ class BaseConnector:
         client_kwargs: dict[str, object] = {
             "follow_redirects": False,
             "timeout": httpx.Timeout(self.policy.timeout_seconds),
+            "headers": self._request_headers,
         }
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
