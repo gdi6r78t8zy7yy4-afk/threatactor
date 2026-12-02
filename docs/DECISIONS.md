@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-022 — Technique-mapping identity includes provenance (P5-02)
+**Status:** Accepted (2026-12-02)
+**Context:** P4-01 deduped mappings on (actor, technique, tactic). The two-channel matrix feed needs an analyst-asserted and a rule-derived mapping for the same actor/technique/tactic to coexist — otherwise a cell can never honestly show both channels, and the UI would have to pick one provenance to display.
+**Decision:** Migration 0018 replaces the unique constraint with (actor_id, technique_id, tactic, inference_basis). Provenance is part of mapping identity: exact duplicates (same basis included) remain rejected — P4-01's duplicate→409 contract holds verbatim for identical request bodies. Downgrade refuses implicitly: Postgres rejects re-collapsing when provenance variants exist rather than silently merging them.
+**Consequences:** Matrix cells carry `channels` as a set; counts reflect distinct provenances. Rule-derived noise cannot masquerade as analyst work because the basis is stored, not inferred from row order.
+
 ## ADR-021 — Threat scoring as a transparent dimension breakdown, never a composite number (P4-07)
 **Status:** Accepted (2026-12-02)
 **Context:** A single "threat score" invites false precision: it collapses capability, intent, opportunity and activity into one figure whose uncertainty is invisible, and it lets weight changes silently rewrite history. The threat-prioritisation standard for this platform requires dimensions to be scored separately with rationale.
