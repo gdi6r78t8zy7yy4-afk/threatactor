@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-019 — Scan idempotency as a partial unique index, not app-side dedup bookkeeping (P4-04)
+**Status:** Accepted (2026-12-02)
+**Context:** Correlation scans re-run over the same memberships; duplicates would flood the review queue and concurrent scans could race past any check-then-insert in application code.
+**Decision:** A partial unique index `uq_relationship_rule_pair` over (edge_type_id, src_type, src_id, dst_type, dst_id) WHERE created_by LIKE 'rule:%' makes one-open-edge-per-rule-pair a DB invariant; scans use INSERT … ON CONFLICT DO NOTHING against it. Analyst decisions are additionally remembered via suppression_signature (checked in both orientations for undirected types). Minted rows keep the rule's natural orientation (actor→campaign) — generators are deterministic, so dedup does not require canonical endpoint ordering.
+**Consequences:** Scans are stateless and safe to run from any trigger (API now; arq worker later) without coordination. Decided pairs stay decided because the decided row itself still occupies the unique key. If a future rule emits actor↔actor undirected edges, its generator must emit one deterministic orientation.
+
 ## ADR-018 — Relationship tier ceilings: three independent caps (P4-03)
 **Status:** Accepted (2026-12-02)
 **Context:** Confidence tiers (confirmed/assessed/suspected) must be constrained so weak evidence classes can never masquerade as established facts, while analysts retain the ability to confirm genuinely corroborated links. ARCHITECTURE §4 mandates rule-tier ceilings and claim caps.
