@@ -69,5 +69,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P6-03 TLP export-boundary enforcement (dedicated suite + service tier) | `pytest tests/test_tlp_boundary.py tests/test_reports.py tests/test_analytical_services.py -q`; full regression + coverage gate; mypy w/ exit code | red 4 fail → green 4 passed (+1 service-tier); matrix sweep all 16 marking pairs pass vs independent oracle; no new routes (authz unchanged); regression 597 passed/3 skipped; KI-018 graph_service mypy debt fixed (60fa5fc) — MYPY:0 verified; gate PASS — commits 4f1d0e1/b48a005 |
 
+| 2026-12-02 | P6-04 md/json export (API + service tier) | `pytest tests/test_reports.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 4 fail → green 4 passed (+1 service-tier); matrix 311 passed w/ 1 new route declared; byte-stability asserted via repeat-fetch equality; regression 606 passed/3 skipped; LINT/MYPY:0/BANDIT:0; gate PASS — commits 0c422dc/d4b605f |
+
 ## History
 - 2026-12-01 File created.
