@@ -17,7 +17,12 @@ import pytest
 from db_utils import dsn, fresh_database, pg_params, seed_users
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.core.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from app.services import (
     analytics_service,
     attribution_service,
@@ -848,9 +853,13 @@ async def test_report_service_lifecycle_freeze_and_publish_guards(svc_db: str) -
         with pytest.raises(ConflictError):  # double publish refused
             await report_service.publish(engine, rid)
 
-        back = await report_service.redraft(engine, rid)
+        back = await report_service.redraft(engine, rid, actor_user_id=uid, is_admin=True)
         assert back["status"] == "draft"
         with pytest.raises(ConflictError):  # redraft only applies to published
-            await report_service.redraft(engine, rid)
+            await report_service.redraft(engine, rid, actor_user_id=uid, is_admin=True)
+
+        await report_service.publish(engine, rid)  # status check precedes authorship check
+        with pytest.raises(PermissionDeniedError):  # same role, no authorship — refused
+            await report_service.redraft(engine, rid, actor_user_id=UUID(int=73), is_admin=False)
 
     await _with_engine(svc_db, run)

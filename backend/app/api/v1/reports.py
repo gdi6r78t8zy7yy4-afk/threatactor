@@ -116,6 +116,8 @@ async def redraft_report(
     _csrf: None = Depends(require_csrf),
     engine: AsyncEngine = Depends(get_engine),
 ) -> ReportRow:
-    report = await report_service.redraft(engine, report_id)
+    report = await report_service.redraft(
+        engine, report_id, actor_user_id=principal["user_id"], is_admin=principal["role"] == "admin"
+    )
     await _audit(request, engine, "report.redrafted", principal, report)
     return ReportRow.model_validate(report)

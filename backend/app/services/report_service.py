@@ -14,7 +14,12 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.core.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 
 _COLS = (  # nosec B608 — const cols
     "SELECT id, title, report_type::text AS report_type, tlp::text AS tlp,"
@@ -153,18 +158,32 @@ async def publish(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
     return _decode(updated)
 
 
-async def redraft(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
+async def redraft(
+    engine: AsyncEngine, report_id: UUID, *, actor_user_id: UUID, is_admin: bool
+) -> dict[str, Any]:
+    """Re-draft authority is author-or-admin — publication must not be undoable by peers."""
     async with engine.begin() as conn:
+        current = (
+            await conn.execute(
+                text("SELECT status::text AS st, created_by FROM report"  # nosec B608 — const cols
+                     " WHERE id = CAST(:i AS uuid) FOR UPDATE"), {"i": str(report_id)}
+            )
+        ).mappings().first()
+        if current is None:
+            raise NotFoundError("Report not found.")
+        if current["st"] != "published":
+            raise ConflictError(
+                f"Only published reports can be re-drafted (status={current['st']})."
+            )
+        author = str(current["created_by"]) if current["created_by"] is not None else None
+        if not is_admin and author != str(actor_user_id):
+            raise PermissionDeniedError("Only the author or an admin may re-draft this report.")
+
         row = (
             await conn.execute(
                 text("UPDATE report SET status = 'draft', updated_at = now()"  # nosec B608 — const cols
-                     " WHERE id = CAST(:i AS uuid) AND status = 'published' RETURNING"
+                     " WHERE id = CAST(:i AS uuid) RETURNING"
                      f" {_RETURN_COLS}"), {"i": str(report_id)}
             )
-        ).mappings().first()
-    if row is None:
-        current = await get(engine, report_id)  # raises NotFoundError when absent
-        raise ConflictError(
-            f"Only published reports can be re-drafted (status={current['status']})."
-        )
+        ).mappings().one()
     return _decode(row)
