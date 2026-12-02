@@ -125,6 +125,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/dashboard/layout": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/diamond-instances": {
     "admin": "allowed",
     "analyst": "allowed",
@@ -198,6 +204,12 @@
     "unauth": "deny_401"
   },
   "GET /api/v1/weight-sets": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/widgets": {
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "allowed",
@@ -393,6 +405,12 @@
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "PUT /api/v1/dashboard/layout": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
     "unauth": "deny_401"
   }
 }

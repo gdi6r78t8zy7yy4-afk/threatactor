@@ -13,6 +13,7 @@ from app.api.v1.attribution import router as attribution_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.campaigns import router as campaigns_router
 from app.api.v1.correlation_rules import router as correlation_rules_router
+from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.diamond import router as diamond_router
 from app.api.v1.entity_merges import merges_router
 from app.api.v1.entity_merges import router as entity_candidates_router
@@ -41,6 +42,7 @@ api_router.include_router(attribution_router)
 api_router.include_router(analytics_router)
 api_router.include_router(diamond_router)
 api_router.include_router(correlation_rules_router)
+api_router.include_router(dashboard_router)
 api_router.include_router(graph_router)
 api_router.include_router(relationships_router)
 api_router.include_router(scoring_router)

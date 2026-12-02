@@ -23,6 +23,7 @@ from app.services import (
     attribution_service,
     campaign_service,
     correlation_service,
+    dashboard_service,
     diamond_service,
     graph_service,
     relationship_service,
@@ -768,5 +769,35 @@ async def test_analytics_service_targeting_and_vuln_read_models(svc_db: str) -> 
             engine, q=None, ransomware=True, kev=None, limit=10, offset=0
         )
         assert none["total"] == 0
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- dashboard layout
+
+
+async def test_dashboard_service_registry_and_layout_concurrency(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        reg = await dashboard_service.list_widgets(engine)
+        assert {"collection-status", "top-actors"} <= {w["key"] for w in reg["items"]}
+
+        uid = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+        default = await dashboard_service.get_layout(engine, uid)
+        assert default == {"layout": [], "version": 0}
+
+        tile = {"widget_key": "top-actors", "x": 0, "y": 0, "w": 4, "h": 3}
+        saved = await dashboard_service.put_layout(engine, uid, [tile], 0)
+        assert saved["version"] == 1
+
+        with pytest.raises(ConflictError):  # stale expected_version refused
+            await dashboard_service.put_layout(engine, uid, [tile], 0)
+
+        with pytest.raises(ValidationError):  # unknown widget_key never stored
+            bad = {"widget_key": "no-such-widget", "x": 0, "y": 0, "w": 4, "h": 3}
+            await dashboard_service.put_layout(engine, uid, [bad], 1)
+
+        after = await dashboard_service.get_layout(engine, uid)
+        assert after["version"] == 1 and after["layout"] == [tile]
 
     await _with_engine(svc_db, run)
