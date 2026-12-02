@@ -1,0 +1,181 @@
+"""P6-01 Report domain + lifecycle API (integration tier).
+
+Reports are the intelligence-cycle output surface. Two integrity rules dominate: content kind
+(fact / claim / assessment / hypothesis) is mandatory per section — readers must never guess
+which they are getting — and published reports are immutable except for an explicit re-draft,
+so a published assessment can never silently drift from what was distributed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import uuid4
+
+import asyncpg
+import pytest
+from asgi_lifespan import LifespanManager
+from db_utils import dsn, env_file_value, fresh_database, pg_params, seed_users
+from httpx import ASGITransport, AsyncClient
+
+pytestmark = pytest.mark.integration
+
+TEST_DB = "threatactors_reports"
+
+USERS: list[tuple[str, str, str, str]] = [
+    ("reports-admin@acme.example", "Reports-Admin-Pw1!", "admin", "GREEN"),
+    ("reports-analyst@acme.example", "Reports-Analyst-Pw1!", "analyst", "AMBER"),
+    ("reports-reader@acme.example", "Reports-Reader-Pw1!", "reader", "CLEAR"),
+]
+
+
+@pytest.fixture(scope="module")
+def rep_db() -> Iterator[str]:
+    yield from fresh_database(TEST_DB, seed=lambda d: seed_users(d, USERS))
+
+
+@pytest.fixture(autouse=True)
+def _rep_env(monkeypatch: pytest.MonkeyPatch, rep_db: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", dsn(rep_db))
+    monkeypatch.setenv(
+        "REDIS_URL",
+        f"redis://:{env_file_value('REDIS_PASSWORD')}@127.0.0.1:{env_file_value('REDIS_PORT')}/18",
+    )
+
+
+@pytest.fixture
+async def app():  # type: ignore[no-untyped-def]
+    from app.main import create_app
+
+    application = create_app()
+    async with LifespanManager(application):
+        yield application
+
+
+async def _login(app, role: str) -> tuple[dict[str, str], dict[str, str]]:  # type: ignore[no-untyped-def]
+    email = f"reports-{role}@acme.example"
+    pw = {"admin": "Reports-Admin-Pw1!", "analyst": "Reports-Analyst-Pw1!",
+          "reader": "Reports-Reader-Pw1!"}[role]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://rep.test") as ac:
+        resp = await ac.post("/api/v1/auth/login", json={"email": email, "password": pw})
+        assert resp.status_code == 200, resp.text
+        cookies: dict[str, str] = {}
+        for raw in resp.headers.get_list("set-cookie"):
+            name_value = raw.split(";")[0]
+            if "=" in name_value:
+                k, v = name_value.split("=", 1)
+                cookies[k.strip()] = v.strip()
+    return cookies, {"X-CSRF-Token": cookies["csrf_token"]}
+
+
+def _client(app):  # type: ignore[no-untyped-def]
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://rep.test")
+
+
+async def _sql(db: str, stmt: str, *args: Any) -> list[asyncpg.Record]:  # noqa: ANN401
+    conn = await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
+    try:
+        return list(await conn.fetch(stmt, *args))
+    finally:
+        await conn.close()
+
+
+def _body(title: str = "APT26 Weekly", tlp: str = "AMBER") -> dict[str, Any]:
+    return {
+        "title": title,
+        "report_type": "operational",
+        "tlp": tlp,
+        "sections": [
+            {"heading": "Key judgement", "kind": "assessment",
+             "text": "Actor likely retains access."},
+            {"heading": "Observed activity", "kind": "fact", "text": "Three campaigns linked."},
+        ],
+    }
+
+
+async def test_report_crud_lifecycle_and_audit(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    cookies, hdrs = await _login(app, "analyst")
+
+    async with _client(app) as ac:
+        created = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=_body())
+        assert created.status_code == 201, created.text
+        rid = created.json()["id"]
+        assert created.json()["status"] == "draft" and len(created.json()["sections"]) == 2
+
+        # Kind is mandatory vocabulary — free text kinds never enter storage.
+        bad_kind = _body(title="Bad Kind")
+        bad_kind["sections"][0]["kind"] = "vibes"
+        r_bad = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=bad_kind)
+        assert r_bad.status_code == 422
+
+        upd = await ac.put(
+            f"/api/v1/reports/{rid}", cookies=cookies, headers=hdrs,
+            json=_body(title="APT26 Weekly v2"),
+        )
+        assert upd.status_code == 200 and upd.json()["title"] == "APT26 Weekly v2"
+
+        detail = await ac.get(f"/api/v1/reports/{rid}", cookies=cookies)
+        assert detail.status_code == 200
+        kinds = [s["kind"] for s in detail.json()["sections"]]
+        assert kinds == ["assessment", "fact"]  # order preserved
+
+        lst = await ac.get(
+            "/api/v1/reports", params={"report_type": "operational", "status": "draft"},
+            cookies=cookies,
+        )
+        assert rid in [r["id"] for r in lst.json()["items"]]
+
+    audit = await _sql(
+        rep_db, "SELECT action FROM audit_log WHERE target_type='report' AND target_id=$1", rid
+    )
+    actions = {a["action"] for a in audit}
+    assert {"report.created", "report.updated"} <= actions
+
+
+async def test_publish_requires_sections_and_freezes(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    cookies, hdrs = await _login(app, "analyst")
+
+    async with _client(app) as ac:
+        empty = _body(title="Empty Report")
+        empty["sections"] = []
+        r_empty = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=empty)
+        assert r_empty.status_code == 201  # drafts may be empty scaffolds
+        rid = r_empty.json()["id"]
+
+        pub_fail = await ac.post(f"/api/v1/reports/{rid}/publish", cookies=cookies, headers=hdrs)
+        assert pub_fail.status_code == 422  # publish requires ≥1 section
+
+        await ac.put(
+            f"/api/v1/reports/{rid}", cookies=cookies, headers=hdrs, json=_body(title="Filled")
+        )
+        pub = await ac.post(f"/api/v1/reports/{rid}/publish", cookies=cookies, headers=hdrs)
+        assert pub.status_code == 200 and pub.json()["status"] == "published"
+
+        # Published content is frozen — edits refused until explicit re-draft.
+        frozen = await ac.put(
+            f"/api/v1/reports/{rid}", cookies=cookies, headers=hdrs, json=_body(title="Drift")
+        )
+        assert frozen.status_code == 409
+
+        redraft = await ac.post(f"/api/v1/reports/{rid}/redraft", cookies=cookies, headers=hdrs)
+        assert redraft.status_code == 200 and redraft.json()["status"] == "draft"
+
+    audit = await _sql(
+        rep_db, "SELECT action FROM audit_log WHERE target_type='report' AND target_id=$1", rid
+    )
+    actions = {a["action"] for a in audit}
+    assert {"report.published", "report.redrafted"} <= actions
+
+
+async def test_reader_cannot_write_and_unknown_report_404(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    cookies, hdrs = await _login(app, "reader")
+
+    async with _client(app) as ac:
+        r_create = await ac.post("/api/v1/reports", cookies=cookies, headers=hdrs, json=_body())
+        assert r_create.status_code == 403
+
+        r_read = await ac.get("/api/v1/reports", cookies=cookies)
+        assert r_read.status_code == 200  # reads open to every role
+
+        r_missing = await ac.get(f"/api/v1/reports/{uuid4()}", cookies=cookies)
+        assert r_missing.status_code == 404
