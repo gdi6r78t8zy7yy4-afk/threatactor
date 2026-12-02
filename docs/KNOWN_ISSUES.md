@@ -101,3 +101,9 @@ only, never behavior. Mitigation applied: dedicated service-tier tests
 (`tests/test_entity_merge_service.py`) exercise the decision logic directly — module now at
 96.5% regardless. Revisit if other services show the same artifact (compare `--cov` JSON
 executed_lines against probe runs).
+
+## KI-016 — Manual connector triggers execute inline in the request (Minor, Open)
+P3-07 `POST /collection-runs/{name}/trigger` awaits the full collection inside the HTTP request
+(bounded by FetchPolicy timeouts). Acceptable for admin-initiated MVP runs; long bundles risk
+gateway timeouts. Move execution to the arq worker queue when Phase 4/6 worker work lands —
+the registry + runner boundary makes this a transport swap, not a redesign.

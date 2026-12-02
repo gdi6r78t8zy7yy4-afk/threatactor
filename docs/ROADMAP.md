@@ -10,7 +10,7 @@ reviews consolidated into ARCHITECTURE v1.0 and ADRs 009–011. Key review-drive
 entity resolution, attribution as first-class object, relationship review state + tier ceilings, edge-type
 registry, protected-scope entity for target relevance, auth mode resolved (ADR-009), QA gates made blocking.
 
-## Phase 1 — Foundation · NEXT
+## Phase 1 — Foundation · DONE (2026-12-02)
 
 **Entry gates (from R6-QA, must land before/at start):** `docs/TEST_STRATEGY.md` with worker/migration/
 authz-matrix/canvas cases defined BEFORE first `[feat]` commit; auth ADR already Accepted; CI designed with
@@ -24,7 +24,7 @@ denials, mutations), structured logging, CI pipeline, Makefile.
 Acceptance: documented commands start app · fresh-DB migrate works · login/refresh/logout incl. reuse-detection
 tests · role×endpoint denial matrix green · `/healthz`+`/readyz` · authenticated shell renders vs real API · CI green.
 
-## Phase 2 — Threat actor management
+## Phase 2 — Threat actor management · DONE (2026-12-02)
 
 Actor CRUD, aliases w/ provenance, external IDs, classification/motivations (MotivationStatus), targeting,
 capabilities, evidence-linked assessments with revision lineage (`supersedes_id`, assessor_type, weights_version),
@@ -32,7 +32,9 @@ capabilities, evidence-linked assessments with revision lineage (`supersedes_id`
 Acceptance: create/edit/search actors; multi-alias w/ source per alias; every assessment carries full audit fields;
 history preserved & queryable; tests green incl. vocabulary rejection cases.
 
-## Phase 3 — Intelligence ingestion
+## Phase 3 — Intelligence ingestion · DONE (2026-12-02)
+
+Delivered: connector core w/ central SSRF guard + FetchPolicy caps + partitioned collection_run log; ATT&CK pinned v20, CISA KEV/advisories, NVD+EPSS per-field lineage, MISP (external_ref idempotency, TLP preserved), TAXII 2.1 client foundation; candidate-only entity resolution w/ admin-approved reversible merges; ingestion health UI w/ admin triggers. Live smokes green when egress available (skip-on-no-egress policy). See TASKS History + TEST_RESULTS rows.
 
 Connector framework (SSRF allow-list + caps in base ABC), MITRE ATT&CK STIX pinned v20, CISA KEV/advisories, NVD,
 EPSS, MISP, TAXII foundation; normalisation → **candidate-only** entity resolution with `entity_merge` approval queue
@@ -40,7 +42,7 @@ EPSS, MISP, TAXII foundation; normalisation → **candidate-only** entity resolu
 Acceptance: ≥4 public sources ingested for real · idempotent dedup proven by re-run test · failed runs recoverable ·
 provenance+reliability on every record · connector tests = recorded fixtures + SSRF/malformed/429 negative fixtures + live smoke each.
 
-## Phase 4 — Analytical engine
+## Phase 4 — Analytical engine · NEXT
 
 TechniqueMapping full granularity (sub-technique/tactic/matrix, name snapshot, deprecation flow, inference basis),
 Diamond role-typed vertices + meta-characteristics + threads, KillChain observation_state, campaigns CRUD/linking,

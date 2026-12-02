@@ -39,5 +39,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-02 | P3-05 MISP + TAXII foundation | `pytest tests/test_misp_taxii.py -q`; bandit; live smokes skip/fail policy | red → green: TLP from tags, external_ref idempotency, API-key-absent assertions, malformed bundle rejection; regression 303 passed/3 skipped; connectors cov 94.88% — commits 2175c79/581de1b |
 | 2026-12-02 | P3-06 entity merge queue (API + service tier) | `pytest tests/test_entity_merges.py tests/test_entity_merge_service.py -q`; authz matrix; bandit/mypy | red 9 fail → green 9+5 passed; matrix w/ 5 new routes × roles; regression 337 passed/3 skipped; services cov 90.02% (entity_merge_service 96.5%) — commits c95b3a9/aead0ef |
 
+| 2026-12-02 | P3-07 ingestion health (API + UI) | `pytest tests/test_runs_api.py -q`; authz matrix; `vitest run --coverage` | red 7 fail/1 pass + 6 UI fail → green 8 passed; matrix 151 passed w/ 3 new routes declared; Runs UI 6 passed; regression 357 passed/3 skipped; gate PASS — commits 47c893a/19f8ad0 |
+
 ## History
 - 2026-12-01 File created.
