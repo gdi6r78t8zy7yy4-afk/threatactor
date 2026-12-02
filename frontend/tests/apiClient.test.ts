@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 
 import { apiJson, ApiError, setSessionLostHandler } from "../src/api/client";
@@ -36,13 +36,16 @@ describe("CSRF double-submit", () => {
   });
 
   it("sends cookies (credentials: include)", async () => {
-    server.use(
-      http.get("/api/v1/auth/me", ({ request }) => {
-        calls.push(request.credentials ?? "MISSING");
-        return HttpResponse.json({ user_id: "u1" });
-      }),
-    );
+    // msw/node does not surface RequestInit.credentials on the intercepted request, so wrap
+    // the patched fetch to observe what the client actually passed.
+    const mswFetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      calls.push(init?.credentials ?? "MISSING");
+      return mswFetch(input, init);
+    });
+    server.use(http.get("/api/v1/auth/me", () => HttpResponse.json({ user_id: "u1" })));
     await apiJson("/api/v1/auth/me");
+    spy.mockRestore();
     expect(calls).toEqual(["include"]);
   });
 });

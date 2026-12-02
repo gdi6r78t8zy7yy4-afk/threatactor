@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 
 import { server } from "./server";
 import { submitLogin } from "./utils";
@@ -31,7 +31,8 @@ describe("login page", () => {
   });
 
   it("shows a loading state while the request is pending, then lands in the shell", async () => {
-    let resolveLogin: ((v: unknown) => void) | null = null;
+    // No-op initialiser keeps the type callable (TS control-flow would otherwise narrow null).
+    let resolveLogin: (v?: unknown) => void = () => {};
     server.use(
       http.post("/api/v1/auth/login", async () => {
         await new Promise((r) => (resolveLogin = r));
@@ -45,7 +46,7 @@ describe("login page", () => {
     await submitLogin("admin@acme.example", "correct-password-1");
 
     expect(await screen.findByRole("button", { name: /signing in/i })).toBeDisabled();
-    resolveLogin?.(undefined);
+    resolveLogin();
 
     // Authenticated shell reached.
     expect(await screen.findByRole("heading", { name: /threat actor platform/i })).toBeInTheDocument();

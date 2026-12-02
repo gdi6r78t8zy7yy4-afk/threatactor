@@ -51,7 +51,7 @@ describe("role-aware shell", () => {
 
   it("tokens page loading / empty / error states (MSW fixtures)", async () => {
     authedAs("admin");
-    let resolveList: ((v: unknown) => void) | null = null;
+    let resolveList: (v?: unknown) => void = () => {};
     server.use(
       http.get("/api/v1/api-tokens", async () => {
         await new Promise((r) => (resolveList = r));
@@ -59,8 +59,10 @@ describe("role-aware shell", () => {
       }),
     );
     renderApp("/admin/tokens");
-    expect(await screen.findByText(/loading/i)).toBeInTheDocument();
-    resolveList?.(undefined);
+    // Must await the TOKENS panel's own loading text — generic /loading/i matches the shell's
+    // "Loading session…" before the list request has even started.
+    expect(await screen.findByText("Loading tokens…")).toBeInTheDocument();
+    resolveList();
     expect(await screen.findByText(/no api tokens yet/i)).toBeInTheDocument();
 
     // Error state on a fresh mount.

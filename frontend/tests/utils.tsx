@@ -1,5 +1,4 @@
-import type { ReactElement } from "react";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { App } from "../src/App";
@@ -11,26 +10,31 @@ export function renderApp(route: string): ReturnType<typeof render> {
 
 export const u = userEvent.setup({ advanceTimers: (ms) => new Promise((r) => setTimeout(r, ms)) });
 
-export function fillLogin(email: string, password: string): Promise<void> {
-  return (async () => {
-    await u.fill(await screenGet("textbox", "Email"), email);
-    await u.fill(await screenGet("passwordbox", "Password"), password);
-  })();
-}
-
-import { screen } from "@testing-library/react";
-async function screenGet(role: Parameters<typeof screen.getByRole>[0], name: string) {
+async function poll<T>(fn: () => T | null): Promise<T> {
   // waitFor-style poll so pending Suspense/route swaps don't race the query.
   for (let i = 0; i < 50; i++) {
-    const el = screen.queryByRole(role, { name });
+    const el = fn();
     if (el) return el;
     await new Promise((r) => setTimeout(r, 20));
   }
-  throw new Error(`role=${role} name=${name} never appeared`);
+  throw new Error("element never appeared");
+}
+
+// Label-based lookup: <input type="password"> has no implicit ARIA role RTL can query by,
+// so both login fields are addressed through their wrapping <label> text.
+async function labeled(name: string): Promise<HTMLElement> {
+  return poll(() => screen.queryByLabelText(name));
 }
 
 export async function submitLogin(email: string, password: string): Promise<void> {
-  await fillLogin(email, password);
-  const btn = await screenGet("button", /sign in/i);
+  // user-event v14 has no fill() — clear+type is the equivalent for controlled inputs.
+  const emailEl = await labeled("Email");
+  await u.clear(emailEl);
+  await u.type(emailEl, email);
+  const pwEl = await labeled("Password");
+  await u.clear(pwEl);
+  await u.type(pwEl, password);
+
+  const btn = await poll(() => screen.queryByRole("button", { name: /sign in/i }));
   await u.click(btn);
 }
