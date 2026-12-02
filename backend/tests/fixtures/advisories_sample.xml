@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>CISA Cybersecurity Advisories</title>
+    <item>
+      <title>CISA Advisory AA24-123A: APT40 Targeting Maritime</title>
+      <link>https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-123a</link>
+      <guid isPermaLink="false">aa24-123a</guid>
+      <pubDate>Tue, 02 May 2024 10:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>CISA Advisory AA24-200B: Critical Infrastructure Campaign</title>
+      <link>https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-200b</link>
+      <guid isPermaLink="false">aa24-200b</guid>
+      <pubDate>Fri, 18 Jul 2024 10:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

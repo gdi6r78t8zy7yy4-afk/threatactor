@@ -1,0 +1,33 @@
+{
+  "catalogVersion": "20261130",
+  "dateReleased": "2026-11-30T12:00:00.000Z",
+  "count": 3,
+  "vulnerabilities": [
+    {
+      "cveID": "CVE-2017-0144",
+      "vendorProject": "Microsoft",
+      "product": "Windows SMB",
+      "vulnerabilityName": "EternalBlue SMB Remote Code Execution Vulnerability",
+      "dateAdded": "2022-03-25",
+      "dateRequiredToFix": "2022-04-15",
+      "malwareRansomwareUsedInAttacks": "Ransomware",
+      "shortDescription": "EternalBlue.",
+      "knownRansomwareCampaignUse": "Known"
+    },
+    {
+      "cveID": "CVE-2021-26855",
+      "vendorProject": "Microsoft",
+      "product": "Exchange Server",
+      "vulnerabilityName": "ProxyShell Security Feature Bypass Vulnerability",
+      "dateAdded": "2022-03-25",
+      "dateRequiredToFix": "2022-04-18",
+      "knownRansomwareCampaignUse": "Unknown"
+    },
+    {
+      "vendorProject": "Broken Vendor",
+      "product": "Thing",
+      "vulnerabilityName": "Entry without a CVE id — must be skipped, not fatal",
+      "dateAdded": "2024-01-01"
+    }
+  ]
+}
