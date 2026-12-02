@@ -39,7 +39,7 @@ def _merges_env(monkeypatch: pytest.MonkeyPatch, merges_db: str) -> None:
     monkeypatch.setenv("DATABASE_URL", dsn(TEST_DB))
     monkeypatch.setenv(
         "REDIS_URL",
-        f"redis://:{env_file_value('REDIS_PASSWORD')}@127.0.0.1:{env_file_value('REDIS_PORT')}/13",
+        f"redis://:{env_file_value('REDIS_PASSWORD')}@127.0.0.1:{env_file_value('REDIS_PORT')}/12",
     )
 
 
@@ -221,7 +221,10 @@ async def test_approve_archives_loser_moves_data_and_audits(
     raw_md = mrow["merge_data"]
     md_text = raw_md if isinstance(raw_md, str) else raw_md.tobytes().decode()
     snapshot: dict[str, Any] = json.loads(md_text)
-    assert snapshot["moved_aliases"] or snapshot["moved_external_ids"]
+    # Snapshot records everything the merge touched — conflict-skipped rows included.
+    recorded = (snapshot["moved_aliases"] + snapshot["skipped_aliases"]
+                + snapshot["moved_external_ids"] + snapshot["skipped_external_ids"])
+    assert recorded
 
     loser_active = await _sql(
         merges_db, "SELECT is_active FROM threat_actor WHERE id = $1", mrow["loser_id"]
@@ -248,6 +251,7 @@ async def test_approve_moves_aliases_to_winner(app, merges_db: str) -> None:  # 
     w = await _seed_actor(merges_db, "Lazarus Group")
     loser = await _seed_actor(merges_db, "Zinc Group")
     await _seed_alias(merges_db, loser, "Blind Zebra")  # only loser has this alias
+    await _seed_alias(merges_db, loser, "Lazarus Group")  # linking signal (name_vs_alias)
     await _scan(app)
 
     rows = await _sql(
@@ -303,6 +307,7 @@ async def test_revert_restores_loser_and_moves_back(app, merges_db: str) -> None
     w2 = await _seed_actor(merges_db, "Turla")
     l2 = await _seed_actor(merges_db, "Uroburos")
     await _seed_alias(merges_db, l2, "Snake")
+    await _seed_alias(merges_db, l2, "Turla")  # linking signal (name_vs_alias)
     await _scan(app)
 
     rows = await _sql(

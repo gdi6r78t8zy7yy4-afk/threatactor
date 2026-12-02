@@ -1,158 +1,188 @@
 {
   "DELETE /api/v1/actors/{actor_id}/aliases/{alias_id}": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "DELETE /api/v1/api-tokens/{token_id}": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "deny_403",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "DELETE /api/v1/protected-scopes/{scope_id}": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "deny_403",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "GET /api/v1/actors": {
-    "unauth": "deny_401",
-    "reader": "allowed",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "allowed",
+    "unauth": "deny_401"
   },
   "GET /api/v1/actors/{actor_id}": {
-    "unauth": "deny_401",
-    "reader": "allowed",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "allowed",
+    "unauth": "deny_401"
   },
   "GET /api/v1/actors/{actor_id}/assessments": {
-    "unauth": "deny_401",
-    "reader": "allowed",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "allowed",
+    "unauth": "deny_401"
   },
   "GET /api/v1/api-tokens": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "deny_403",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "GET /api/v1/auth/me": {
-    "unauth": "deny_401",
-    "reader": "allowed",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/entity-candidates": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "GET /api/v1/healthz": {
-    "unauth": "public",
-    "reader": "public",
+    "admin": "public",
     "analyst": "public",
-    "admin": "public"
+    "reader": "public",
+    "unauth": "public"
   },
   "GET /api/v1/protected-scopes": {
-    "unauth": "deny_401",
-    "reader": "allowed",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "allowed",
+    "unauth": "deny_401"
   },
   "GET /api/v1/readyz": {
-    "unauth": "public",
-    "reader": "public",
+    "admin": "public",
     "analyst": "public",
-    "admin": "public"
+    "reader": "public",
+    "unauth": "public"
   },
   "PATCH /api/v1/actors/{actor_id}": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/aliases": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/archive": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "deny_403",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/assessments": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/capabilities": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/external-ids": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/motivations": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/restore": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "deny_403",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/targets": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/api-tokens": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "deny_403",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/auth/login": {
-    "unauth": "public",
-    "reader": "public",
+    "admin": "public",
     "analyst": "public",
-    "admin": "public"
+    "reader": "public",
+    "unauth": "public"
   },
   "POST /api/v1/auth/logout": {
-    "unauth": "deny_401",
-    "reader": "allowed",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "allowed",
+    "unauth": "deny_401"
   },
   "POST /api/v1/auth/refresh": {
-    "unauth": "public",
-    "reader": "public",
+    "admin": "public",
     "analyst": "public",
-    "admin": "public"
+    "reader": "public",
+    "unauth": "public"
+  },
+  "POST /api/v1/entity-candidates/scan": {
+    "admin": "allowed",
+    "analyst": "deny_403",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/entity-candidates/{candidate_id}/approve": {
+    "admin": "allowed",
+    "analyst": "deny_403",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/entity-candidates/{candidate_id}/deny": {
+    "admin": "allowed",
+    "analyst": "deny_403",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/entity-merges/{merge_id}/revert": {
+    "admin": "allowed",
+    "analyst": "deny_403",
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/protected-scopes": {
-    "unauth": "deny_401",
-    "reader": "deny_403",
+    "admin": "allowed",
     "analyst": "allowed",
-    "admin": "allowed"
+    "reader": "deny_403",
+    "unauth": "deny_401"
   }
 }

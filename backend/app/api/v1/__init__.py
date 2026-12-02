@@ -9,6 +9,8 @@ from app.api.v1.api_tokens import router as api_tokens_router
 from app.api.v1.assessments import router as assessments_router
 from app.api.v1.assessments import scopes_router as protected_scopes_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.entity_merges import merges_router
+from app.api.v1.entity_merges import router as entity_candidates_router
 from app.api.v1.health import router as health_router
 
 api_router = APIRouter()
@@ -18,3 +20,5 @@ api_router.include_router(api_tokens_router)
 api_router.include_router(actors_router)
 api_router.include_router(assessments_router)
 api_router.include_router(protected_scopes_router)
+api_router.include_router(entity_candidates_router)
+api_router.include_router(merges_router)
