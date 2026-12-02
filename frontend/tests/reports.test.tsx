@@ -44,25 +44,25 @@ describe("reports list (P6-06)", () => {
     const calls: URL[] = [];
     authed();
     listHandler(calls);
-    renderApp(["/reports"]);
+    renderApp("/reports");
 
     await screen.findByText("APT26 Weekly");
     expect(screen.getByText("Quarterly Strategic")).toBeInTheDocument();
 
     const statusFilter = await screen.findByLabelText("Status filter");
-    await u.select(statusFilter, "published");
+    await u.selectOptions(statusFilter, "published");
     await waitFor(() =>
-      expect(calls.some((c) => c.searchParams.get("status") === "published")),
-    ).toBeTruthy();
+      expect(calls.some((c) => c.searchParams.get("status") === "published")).toBe(true),
+    );
 
     const typeFilter = await screen.findByLabelText("Report type filter");
-    await u.select(typeFilter, "strategic");
+    await u.selectOptions(typeFilter, "strategic");
     await waitFor(() =>
       expect(
         calls.some((c) => c.searchParams.get("report_type") === "strategic"
           && c.searchParams.get("status") === "published"),
       ),
-    ).toBeTruthy();
+    );
   });
 
   it("publishes a draft row via the API", async () => {
@@ -75,7 +75,7 @@ describe("reports list (P6-06)", () => {
         return HttpResponse.json({ ...REPORTS[0], status: "published" });
       }),
     );
-    renderApp(["/reports"]);
+    renderApp("/reports");
 
     const btn = await screen.findByRole("button", { name: /publish apt26 weekly/i });
     await u.click(btn);
@@ -87,7 +87,7 @@ describe("report builder (P6-06)", () => {
   it("caps the TLP selector at the user's clearance display", async () => {
     authed("GREEN");
     listHandler([]);
-    renderApp(["/reports"]);
+    renderApp("/reports");
 
     await u.click(await screen.findByRole("button", { name: /new report/i }));
     const tlp = await screen.findByLabelText("TLP marking");
@@ -112,14 +112,14 @@ describe("report builder (P6-06)", () => {
         );
       }),
     );
-    renderApp(["/reports"]);
+    renderApp("/reports");
 
     await u.click(await screen.findByRole("button", { name: /new report/i }));
     await u.type(await screen.findByLabelText("Title"), "Fresh Report");
 
     const kind = await screen.findByLabelText("Section kind");
     expect(within(kind).getByRole("option", { name: /hypothesis/i })).toBeInTheDocument();
-    await u.select(kind, "hypothesis");
+    await u.selectOptions(kind, "hypothesis");
 
     // Reference picker resolves the entity label through the actors API.
     await u.type(await screen.findByLabelText("Reference entity id"), "a1111111-1111-1111-1111-111111111111");

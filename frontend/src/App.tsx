@@ -9,6 +9,7 @@ import { RunsPage } from "./pages/RunsPage";
 import { TokensPage } from "./pages/TokensPage";
 import { ActorsPage } from "./pages/ActorsPage";
 import { ActorDetailPage } from "./pages/ActorDetailPage";
+import { ReportsPage } from "./pages/ReportsPage";
 
 /**
  * `initialEntries` switches to MemoryRouter for tests; production uses BrowserRouter.
@@ -31,6 +32,7 @@ export function App({ initialEntries }: { initialEntries?: string[] }) {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/actors" element={<ActorsPage />} />
           <Route path="/actors/:actorId" element={<ActorDetailPage />} />
+          <Route path="/reports" element={<ReportsPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/admin/tokens" element={<TokensPage />} />
         </Route>

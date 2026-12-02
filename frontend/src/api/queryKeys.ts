@@ -13,6 +13,11 @@ export const qk = {
   actors: { all: ["actors"] as const, list: (filters?: Record<string, unknown>) => ["actors", filters ?? {}] as const },
   collectionRuns: { all: ["collection-runs"] as const },
   sources: { all: ["sources"] as const },
+  reports: {
+    all: ["reports"] as const,
+    list: (filters?: Record<string, unknown>) =>
+      ["reports", filters ?? {}] as const,
+  },
   actor: {
     detail: (id: string) => ["actor", id] as const,
     assessments: (id: string, includeSuperseded: boolean) =>
