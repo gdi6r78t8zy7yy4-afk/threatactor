@@ -112,10 +112,10 @@ jobs:
           --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-        command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
         env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
         ports: ["6379:6379"]
         options: >-
+          --requirepass ci-synthetic-redis-not-a-secret
           --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
@@ -142,10 +142,10 @@ jobs:
           --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-        command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
         env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
         ports: ["6379:6379"]
         options: >-
+          --requirepass ci-synthetic-redis-not-a-secret
           --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
@@ -176,10 +176,10 @@ jobs:
           --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-        command: ["sh", "-c", "exec redis-server --requirepass \"$REDIS_PASSWORD\""]
         env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
         ports: ["6379:6379"]
         options: >-
+          --requirepass ci-synthetic-redis-not-a-secret
           --health-cmd "redis-cli -a ci-synthetic-redis-not-a-secret ping" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
@@ -247,7 +247,7 @@ jobs:
           if [ -f ../.coverage-baseline.json ]; then args="--baseline ../.coverage-baseline.json"; else echo "no baseline artifact — regression check skipped (floors still enforced)"; fi
           uv run python scripts/check_coverage.py \
             --backend-json coverage.json \
-            --frontend-summary ../frontend/coverage/coverage-summary.json $args
+            --frontend-summary ../frontend/coverage/coverage-summary.json ${args:+$args}
       - name: publish new baseline from green main (consumed by later PR runs)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
