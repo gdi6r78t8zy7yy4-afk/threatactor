@@ -58,3 +58,14 @@ but no domain read/export paths exist yet to wrap. When Phase 2 repositories arr
 results through filter_by_clearance; P1-07 CI static check must flag service read functions returning
 records without it. Authz manifest likewise covers only the current 8 auth-surface routes — new
 routes land as TBD and fail until declared (generator preserves existing expectations).
+
+## KI-010 — dev-only default E2E password committed (Minor, Open)
+frontend/e2e defaults to `E2E_PASSWORD ?? "E2e-Sm0ke-Passw0rd!"` for local compose seeding only;
+overridable via env. Acceptable while the stack is localhost-bound; must be removed or vault-sourced
+before any non-local deployment (Phase 7 hardening).
+
+## KI-011 — any refresh failure ends the session immediately (Minor, Open)
+apiJson treats every non-ok /auth/refresh response as a dead family → session-lost handler + login
+redirect. A transient backend 5xx during rotation therefore logs the user out. Deliberate P1-06
+trade-off to guarantee no retry loops against revoked families; refine with status-code
+discrimination (401/403 vs 5xx/backoff) when reliability work lands.
