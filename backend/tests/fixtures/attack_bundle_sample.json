@@ -1,0 +1,82 @@
+{
+  "type": "bundle",
+  "id": "bundle--00000000-0000-0000-0000-000000000001",
+  "spec_version": "2.1",
+  "objects": [
+    {
+      "type": "x-mitre-tactic",
+      "id": "x-mitre-tactic--aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "external_references": [
+        {"source_name": "mitre-attack", "url": "https://attack.mitre.org/tactics/TA0001", "external_id": "TA0001"}
+      ],
+      "x_mitre_shortname": "initial-access",
+      "name": "Initial Access"
+    },
+    {
+      "type": "attack-pattern",
+      "id": "attack-pattern--bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "external_references": [
+        {"source_name": "mitre-attack", "url": "https://attack.mitre.org/techniques/T1566", "external_id": "T1566"}
+      ],
+      "name": "Phishing",
+      "description": "Adversary may send phishing messages.",
+      "x_mitre_version": "2.0",
+      "x_mitre_deprecated": false,
+      "kill_chain_phases": [
+        {"kill_chain_name": "mitre-attack", "phase_name": "initial-access"}
+      ],
+      "x_mitre_platforms": ["Windows", "Linux"]
+    },
+    {
+      "type": "attack-pattern",
+      "id": "attack-pattern--cccccccc-cccc-cccc-cccc-cccccccccccc",
+      "external_references": [
+        {"source_name": "mitre-attack", "url": "https://attack.mitre.org/techniques/T1566/001", "external_id": "T1566.001"}
+      ],
+      "name": "Spearphishing Attachment",
+      "description": "Adversary may send spearphishing with malicious attachment.",
+      "x_mitre_version": "2.1",
+      "kill_chain_phases": [
+        {"kill_chain_name": "mitre-attack", "phase_name": "initial-access"}
+      ],
+      "x_mitre_platforms": ["Windows"]
+    },
+    {
+      "type": "attack-pattern",
+      "id": "attack-pattern--dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "external_references": [
+        {"source_name": "mitre-attack", "url": "https://attack.mitre.org/techniques/T9999", "external_id": "T9999"}
+      ],
+      "name": "Obsolete Technique",
+      "x_mitre_version": "1.0",
+      "x_mitre_deprecated": true,
+      "kill_chain_phases": []
+    },
+    {
+      "type": "malware",
+      "id": "malware--eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+      "external_references": [
+        {"source_name": "mitre-attack", "url": "https://attack.mitre.org/software/S0002", "external_id": "S0002"}
+      ],
+      "name": "Poison Ivy",
+      "x_mitre_version": "1.5",
+      "is_family": true
+    },
+    {
+      "type": "tool",
+      "id": "tool--ffffffff-ffff-ffff-ffff-ffffffffffff",
+      "external_references": [
+        {"source_name": "mitre-attack", "url": "https://attack.mitre.org/software/S0005", "external_id": "S0005"}
+      ],
+      "name": "PsExec",
+      "x_mitre_version": "1.1"
+    },
+    {
+      "type": "relationship",
+      "id": "relationship--99999999-9999-9999-9999-999999999999",
+      "relationship_type": "uses",
+      "source_ref": "malware--eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+      "target_ref": "attack-pattern--bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    }
+  ]
+}
