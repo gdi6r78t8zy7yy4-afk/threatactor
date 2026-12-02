@@ -14,13 +14,14 @@ from pathlib import Path
 import asyncpg
 import httpx
 import pytest
+from db_utils import dsn, fresh_database, pg_params
+from sqlalchemy.ext.asyncio import create_async_engine
+
 from app.connectors.mitre_attack import (
     ATTACK_ENTERPRISE_URL,
     MitreAttackConnector,
     parse_attack_bundle,
 )
-from db_utils import dsn, fresh_database, pg_params
-from sqlalchemy.ext.asyncio import create_async_engine
 
 FIXTURE = Path(__file__).parent / "fixtures" / "attack_bundle_sample.json"
 
@@ -67,8 +68,13 @@ def mitre_db() -> Iterator[str]:
     yield from fresh_database(TEST_DB)
 
 
-def _engine(db: str):  # type: ignore[no-untyped-def]
-    return create_async_engine(dsn(db))
+async def _with_engine(db: str, fn):  # type: ignore[no-untyped-def]
+    """Run fn(engine) then dispose — undisposed pools block the fixture's DROP DATABASE."""
+    engine = create_async_engine(dsn(db))
+    try:
+        return await fn(engine)
+    finally:
+        await engine.dispose()
 
 
 async def _count(db: str, table: str) -> int:
@@ -79,16 +85,19 @@ async def _count(db: str, table: str) -> int:
         await conn.close()
 
 
-def _connector(mitre_db: str, payload: bytes) -> MitreAttackConnector:
+async def _collect_fixture(mitre_db: str, payload: bytes) -> int:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=payload)
 
-    return MitreAttackConnector(_engine(mitre_db), transport=httpx.MockTransport(handler))
+    async def run(engine):  # type: ignore[no-untyped-def]
+        conn = MitreAttackConnector(engine, transport=httpx.MockTransport(handler))
+        return await conn.collect()
+
+    return await _with_engine(mitre_db, run)
 
 
 async def test_collect_populates_catalog_with_provenance(mitre_db: str) -> None:
-    conn = _connector(mitre_db, FIXTURE.read_bytes())
-    n = await conn.collect()
+    n = await _collect_fixture(mitre_db, FIXTURE.read_bytes())
     assert n == 5  # 3 techniques + 2 software
 
     db = await asyncpg.connect(**pg_params(mitre_db))  # type: ignore[arg-type]
@@ -109,12 +118,12 @@ async def test_collect_populates_catalog_with_provenance(mitre_db: str) -> None:
 
 
 async def test_reingest_is_idempotent_and_updates_only_changed_versions(mitre_db: str) -> None:
-    await _connector(mitre_db, FIXTURE.read_bytes()).collect()
+    await _collect_fixture(mitre_db, FIXTURE.read_bytes())
     before_t = await _count(mitre_db, "attack_technique")
     before_s = await _count(mitre_db, "attack_software")
 
     # Second identical ingest: zero duplicates.
-    await _connector(mitre_db, FIXTURE.read_bytes()).collect()
+    await _collect_fixture(mitre_db, FIXTURE.read_bytes())
     assert await _count(mitre_db, "attack_technique") == before_t
     assert await _count(mitre_db, "attack_software") == before_s
 
@@ -123,7 +132,7 @@ async def test_reingest_is_idempotent_and_updates_only_changed_versions(mitre_db
     for obj in bumped["objects"]:
         if obj.get("external_references", [{}])[0].get("external_id") == "T1566":
             obj["x_mitre_version"] = "9.9"
-    await _connector(mitre_db, json.dumps(bumped).encode()).collect()
+    await _collect_fixture(mitre_db, json.dumps(bumped).encode())
 
     assert await _count(mitre_db, "attack_technique") == before_t
     db = await asyncpg.connect(**pg_params(mitre_db))  # type: ignore[arg-type]
@@ -141,9 +150,11 @@ async def test_reingest_is_idempotent_and_updates_only_changed_versions(mitre_db
 
 async def test_live_smoke_pinned_v20_bundle(mitre_db: str) -> None:
     """Proves the pinned release URL still serves a real bundle (acceptance criterion 3)."""
-    conn = MitreAttackConnector(_engine(mitre_db))  # real transport, no mock
+    async def run(engine):  # type: ignore[no-untyped-def]
+        return await MitreAttackConnector(engine).collect()  # real transport, no mock
+
     assert ATTACK_ENTERPRISE_URL.startswith("https://")
-    n = await conn.collect()
+    n = await _with_engine(mitre_db, run)
     assert n > 600  # full enterprise catalog is ~1k+ objects
 
     db = await asyncpg.connect(**pg_params(mitre_db))  # type: ignore[arg-type]
