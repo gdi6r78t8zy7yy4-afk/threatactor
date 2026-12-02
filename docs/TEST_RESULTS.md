@@ -25,5 +25,10 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-02 | P1-07 unlisted-route gate proof | add probe route → `make authz-matrix` → revert → rerun | 2 failed (undeclared/stale drift on GET /api/v1/__ci_gate_probe__) → 43 passed after revert |
 | 2026-12-02 | P1-07 full local CI reproduction | `make ci` (all stages, ephemeral compose test stack) | all gates green: unit 58, alembic-fresh 11, integration 70, authz-matrix 43, security clean (bandit/pip-audit/npm audit/gitleaks 49 commits), coverage overall 88.59 / services 99.08 / frontend-logic 98.14 |
 
+| 2026-12-02 | P2-01 actor core migration contract | `pytest tests/test_actor_migration.py -q` | red 11 errors → green 12 passed; regression 142 — commits ac4cd1c/c85d479 |
+| 2026-12-02 | P2-02 evidence/assessment migration contract | `pytest tests/test_evidence_assessment_migration.py -q` | red 16 failed → green 16 passed; regression 158 — commits cb0772d/ebb1ed9 |
+| 2026-12-02 | P2-03 actors API (RBAC/search/pagination) | `pytest tests/test_actors_api.py -q`; authz matrix | red 11 failed → green 13 passed; matrix 91 passed; regression 219 — commits 726d02e/c5cc7c4 |
+| 2026-12-02 | P2-04 assessments lineage + protected scopes | `pytest tests/test_assessments_api.py -q`; authz matrix; bandit | red 10 failed → green 12 passed; matrix 26 routes × roles; regression 251 — commits 2a2de34/c42527a/a0720df |
+
 ## History
 - 2026-12-01 File created.
