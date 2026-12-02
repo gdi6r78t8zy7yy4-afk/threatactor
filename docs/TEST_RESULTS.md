@@ -71,5 +71,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P6-04 md/json export (API + service tier) | `pytest tests/test_reports.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 4 fail → green 4 passed (+1 service-tier); matrix 311 passed w/ 1 new route declared; byte-stability asserted via repeat-fetch equality; regression 606 passed/3 skipped; LINT/MYPY:0/BANDIT:0; gate PASS — commits 0c422dc/d4b605f |
 
+| 2026-12-02 | P6-06 reports list + builder UI (frontend, msw) | `vitest run tests/reports.test.tsx`; full frontend suite w/ coverage; `tsc --noEmit` | red 4 fail → green 4 passed; suite 9 files/46 tests pass; tsc clean; coverage summary 96.51% stmts (floor 80%) — commits bb2fc0b/07bcb79 |
+
 ## History
 - 2026-12-01 File created.
