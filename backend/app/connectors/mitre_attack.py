@@ -57,7 +57,7 @@ class SoftwareRecord:
 def _mitre_external_id(obj: dict, pattern: re.Pattern[str]) -> str | None:  # type: ignore[type-arg]
     for ref in obj.get("external_references", []):
         if ref.get("source_name") == SOURCE_NAME:
-            eid = ref.get("external_id", "")
+            eid = str(ref.get("external_id", ""))
             if pattern.match(eid):
                 return eid
     return None
