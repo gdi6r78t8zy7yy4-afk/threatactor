@@ -1,0 +1,33 @@
+{
+  "response": [
+    {
+      "Event": {
+        "uuid": "e1a2b3c4-0000-4000-8000-000000000001",
+        "info": "Emotet dropper campaign targeting logistics",
+        "timestamp": "1732000000",
+        "publish_timestamp": "1732000600",
+        "orgc_uuid": "org-aaaa",
+        "Orgc": {"name": "TestCERT"},
+        "Tag": [{"name": "tlp:amber"}, {"name": "osint"}],
+        "Attribute": [
+          {"type": "ip-dst", "value": "203.0.113.66", "comment": "C2 observed"},
+          {"type": "domain", "value": "evil-example.com", "comment": ""}
+        ]
+      }
+    },
+    {
+      "Event": {
+        "uuid": "e1a2b3c4-0000-4000-8000-000000000002",
+        "info": "Unmarked phishing infrastructure event",
+        "timestamp": "1732100000",
+        "publish_timestamp": "1732100600",
+        "orgc_uuid": "org-bbbb",
+        "Orgc": {"name": "OtherCERT"},
+        "Tag": [],
+        "Attribute": [
+          {"type": "url", "value": "http://phish.example.org/login", "comment": ""}
+        ]
+      }
+    }
+  ]
+}
