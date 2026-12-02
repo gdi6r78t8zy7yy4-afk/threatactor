@@ -76,8 +76,8 @@ async def actor_graph(engine: AsyncEngine, actor_id: UUID, depth: int) -> dict[s
                 scans[key] = [dict(r) for r in rows]
             return scans[key]
 
-        async def neighbours(key: tuple[str, str]) -> list[tuple[str, Any]]:
-            out: list[tuple[str, Any]] = []
+        async def neighbours(key: tuple[str, str]) -> list[tuple[tuple[str, str], Any]]:
+            out: list[tuple[tuple[str, str], Any]] = []
             for row in await scan(key):
                 other = (str(row["dst_type"]), str(row["dst_id"])) \
                     if key == (str(row["src_type"]), str(row["src_id"])) \
