@@ -1,4 +1,4 @@
-# Handover — Phase 4 complete (2026-12-02)
+# Handover — Phase 5 backend complete, frontend blocked (2026-12-02)
 
 Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 `docs/TEST_RESULTS.md`. All reviews/acceptances are self-reviewed per ADR-013.
@@ -12,7 +12,28 @@ Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 | 2 — Actor management | DONE — actor/evidence/assessment domain + APIs + UI, supersede lineage, protected scopes |
 | 3 — Ingestion | DONE — connector core + ATT&CK v20 / CISA KEV+advisories / NVD+EPSS / MISP / TAXII foundation; merge queue; health UI |
 | 4 — Analytical engine | DONE — technique mappings, campaigns, relationship core + registry, correlation scan, diamond/killchain, attribution statements, weight-set scoring (KI-014 closed) |
-| 5 — Visualisation | NEXT (see ROADMAP §Phase 5 for scope/acceptance) |
+| 5 — Visualisation | IN PROGRESS — backend DONE (P5-01 graph feed, P5-02 matrix feed, P5-03 analytics feeds, P5-04 widget registry + layout persistence); P5-05..07 frontend blocked on npm egress (KI-017) |
+
+## Phase 5 backend close-out (P5-01..P5-04)
+
+- **Graph truncation contract** (P5-01): `GET /actors/{id}/graph?depth=` — per-node
+  `degree_total`/`truncated` + global flag make "showing N of M" computable from the payload at
+  any depth, including a depth-0 root with hidden neighbours. NEIGHBOUR_CAP=5; visited-set BFS +
+  induced-edge pass closes cycles without repeating nodes; accepted+pending edges only.
+- **Two-channel matrix** (P5-02): observed = analyst/source-asserted mappings, inferred =
+  rule-derived — provenance channel, deliberately NOT the confidence ramp. Migration 0018 made
+  `inference_basis` part of mapping identity (ADR-022) so both channels coexist; exact-duplicate
+  409 semantics preserved verbatim. Deprecated techniques stay visible, flagged.
+- **Analytics read-models** (P5-03): timeline bounds are *recorded involvement* spans, not claims
+  about campaign reality — label accordingly in UI. Archived actors excluded from every
+  aggregation; enrichment LEFT JOINs keep unenriched rows with nulls.
+- **Dashboard persistence** (P5-04): widget registry seeded by migration 0019 (not app boot);
+  layout PUT is optimistic-concurrency (`expected_version` → 409, never last-write-wins),
+  self-scoped for every role, audit-logged. Grid bounds + duplicate keys rejected at the pydantic
+  boundary; unknown widget_key rejected against the registry in-service — rejected writes persist
+  nothing.
+- **Infra:** redis now runs `--databases 32` (default 16 exhausted by per-module test DBs;
+  dashboard uses /17). Test DB index map extended: /1 feeds, /2 matrix, /17 dashboard.
 
 ## Phase 4 essentials for the next engineer
 

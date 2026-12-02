@@ -62,7 +62,7 @@ Acceptance: end-to-end actor analysis possible · every relationship inspectable
 queue works incl. suppression persistence across runs · negative tests prove no auto-attribution/auto-merge · attribution
 only via AttributionStatement with hypotheses + alternatives.
 
-## Phase 5 — Visualisation · NEXT
+## Phase 5 — Visualisation · IN PROGRESS — backend DONE (P5-01..P5-04, 2026-12-02), frontend blocked (KI-017)
 
 Dashboard (react-grid-layout, versioned server-side widget schemas), actor detail workspace tabs, React Flow graph
 with **truncation contract** (`truncated`/`degree_total`, "showing N of M", expand affordance; depth default 2/max 4,
