@@ -185,6 +185,18 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/reports": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/reports/{report_id}": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/sources": {
     "admin": "allowed",
     "analyst": "allowed",
@@ -401,6 +413,24 @@
     "reader": "deny_403",
     "unauth": "deny_401"
   },
+  "POST /api/v1/reports": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/reports/{report_id}/publish": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/reports/{report_id}/redraft": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
   "POST /api/v1/weight-sets": {
     "admin": "allowed",
     "analyst": "allowed",
@@ -411,6 +441,12 @@
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "PUT /api/v1/reports/{report_id}": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
     "unauth": "deny_401"
   }
 }

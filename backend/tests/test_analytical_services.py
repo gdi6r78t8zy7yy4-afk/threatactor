@@ -27,6 +27,7 @@ from app.services import (
     diamond_service,
     graph_service,
     relationship_service,
+    report_service,
     scoring_service,
     technique_service,
 )
@@ -799,5 +800,57 @@ async def test_dashboard_service_registry_and_layout_concurrency(svc_db: str) ->
 
         after = await dashboard_service.get_layout(engine, uid)
         assert after["version"] == 1 and after["layout"] == [tile]
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- reports
+
+
+async def test_report_service_lifecycle_freeze_and_publish_guards(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        uid = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+        sections = [{"heading": "J", "kind": "assessment", "text": "x"}]
+
+        rep = await report_service.create(
+            engine, title="Svc Report", report_type="strategic", tlp="GREEN",
+            sections=sections, created_by=uid,
+        )
+        rid = UUID(str(rep["id"]))
+        assert rep["status"] == "draft" and rep["sections"] == sections
+
+        with pytest.raises(NotFoundError):
+            await report_service.get(engine, UUID(int=72))
+
+        page = await report_service.list_reports(
+            engine, report_type="strategic", status="draft", limit=10, offset=0
+        )
+        assert page["total"] == 1
+        none = await report_service.list_reports(
+            engine, report_type="tactical", status=None, limit=10, offset=0
+        )
+        assert none["total"] == 0
+
+        with pytest.raises(ValidationError):  # empty body never publishes
+            empty = await report_service.create(
+                engine, title="Empty Svc", report_type="operational", tlp="CLEAR",
+                sections=[], created_by=uid,
+            )
+            await report_service.publish(engine, UUID(str(empty["id"])))
+
+        pub = await report_service.publish(engine, rid)
+        assert pub["status"] == "published" and pub["published_at"] is not None
+
+        with pytest.raises(ConflictError):  # frozen after publish
+            await report_service.update(
+                engine, rid, title="Drift", report_type="strategic", tlp="GREEN", sections=sections
+            )
+        with pytest.raises(ConflictError):  # double publish refused
+            await report_service.publish(engine, rid)
+
+        back = await report_service.redraft(engine, rid)
+        assert back["status"] == "draft"
+        with pytest.raises(ConflictError):  # redraft only applies to published
+            await report_service.redraft(engine, rid)
 
     await _with_engine(svc_db, run)
