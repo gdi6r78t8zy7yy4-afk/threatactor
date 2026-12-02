@@ -74,3 +74,20 @@ Open minors: KI-015 (coverage measurement only), KI-016 (CI PR-side baseline dow
 
 Git push to GitHub blocked by host DNS outage since P3-04 green; retry automation reschedules
 every 15 min. All Phase 3 close-out + all of Phase 4 is committed locally and safe.
+
+## Phase 6 progress (2026-12-02, in flight)
+
+P6-01 report domain/lifecycle (publish freeze; re-draft author-or-admin), P6-02 reference integrity
+(write-time validation + read-time label resolution), P6-03 TLP export boundary (three enforcement
+points, one comparator — ADR-024), P6-04 stdlib md/json export and P6-06 reports list+builder UI are
+DONE with full red→green evidence in TASKS.md. P6-05 PDF/DOCX remains BLOCKED: pip egress is down
+(same DNS outage as KI-017); react-grid-layout/@xyflow/react/echarts/maplibre-gl likewise absent for
+P5-05..P5-07 — all four viz libs confirmed missing from node_modules.
+
+Health at this checkpoint: backend 606 passed / 3 skipped; authz manifest 76 routes, matrix 311
+passed; ruff/mypy (exit-code verified)/bandit clean; coverage gate PASS (services 91.71%). Frontend
+46 vitest passed, tsc clean, logic coverage 96.51%. KI-018 recorded honestly: earlier "mypy clean"
+claims under-read truncated gate output — fixed and hardened.
+
+When egress returns, in order: git push (all commits since P3-04), npm install the four viz deps →
+P5-05..P5-07; pip install export deps → P6-05; then Phase 6 close-out + Phase 7 hardening.
