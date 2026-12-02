@@ -19,26 +19,28 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.connectors.errors import (  # re-exported: connectors/tests import them from base
+    ConnectorError,
+    ConnectorUnavailableError,
+    ResponseTooLargeError,
+    SsrfError,
+)
+
 MAX_TIMEOUT_SECONDS = 30.0
 _SAFE_SCHEMES = frozenset({"http", "https"})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")
 
 
-class ConnectorError(Exception):
-    """Base for all connector failures."""
-
-
-class SsrfError(ConnectorError):
-    """Target refused by the SSRF guard (scheme, host or resolved address)."""
-
-
-class ResponseTooLargeError(ConnectorError):
-    """Upstream exceeded the configured decompression/response cap."""
-
-
-class ConnectorUnavailableError(ConnectorError):
-    """Upstream errored persistently (4xx/5xx after bounded retries) or timed out."""
+__all__ = [
+    "BaseConnector",
+    "FetchPolicy",
+    "ConnectorError",
+    "ConnectorUnavailableError",
+    "ResponseTooLargeError",
+    "SsrfError",
+    "safe_http_url",
+]
 
 
 @dataclass(frozen=True)
