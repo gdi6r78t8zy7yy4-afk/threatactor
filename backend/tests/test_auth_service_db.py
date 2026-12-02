@@ -20,6 +20,8 @@ from app.core.config import get_settings
 from app.core.errors import AuthenticationError, NotFoundError
 from app.services import auth_service
 
+pytestmark = pytest.mark.integration
+
 DB = "svcunit_test"
 
 
