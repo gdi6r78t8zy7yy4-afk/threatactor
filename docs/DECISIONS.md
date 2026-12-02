@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-020 — Attribution expressed ONLY via attribution_statement (P4-06)
+**Status:** Accepted (2026-12-02)
+**Context:** Analytical rule 1 forbids auto-attribution from shared infrastructure, malware or techniques. Relationship edges and technique mappings can all *support* an attribution argument, but if any of them could be marked 'attributed' directly, the platform would silently encode attribution without hypotheses, alternatives or rationale.
+**Decision:** `attribution_statement` is the single surface where the platform expresses attribution: a question, competing hypotheses (≥1), an ACH matrix whose ratings must reference declared hypotheses and real evidence rows, alternatives considered, and a level (candidate|reasonable|confident|high-confidence) that may only change through POST /{id}/level with a mandatory rationale captured verbatim in audit_log. Edges have no promotion verb — accepting an attributed-to-claim edge records that *someone else* asserted something; it never creates or mutates attribution state here. Statement fields are immutable after creation (PATCH → 405); only level moves.
+**Consequences:** Attribution is always inspectable: hypotheses, matrix, discarded alternatives and every level-change rationale. The enum was named `statement_attribution_level` because `attribution_level` already exists since migration 0001 as the actor-status vocabulary (identified/assessed/suspected/unknown) — two distinct vocabularies coexist deliberately. A negative test asserts accepting a claim edge leaves attribution_statement row count unchanged.
+
 ## ADR-019 — Scan idempotency as a partial unique index, not app-side dedup bookkeeping (P4-04)
 **Status:** Accepted (2026-12-02)
 **Context:** Correlation scans re-run over the same memberships; duplicates would flood the review queue and concurrent scans could race past any check-then-insert in application code.

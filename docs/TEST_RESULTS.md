@@ -51,5 +51,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 
 | 2026-12-02 | P4-05 diamond + killchain (API + service tier) | `pytest tests/test_diamond_killchain.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 4 fail → green 4 passed (+1 service-tier); matrix 223 passed w/ 5 new routes declared; regression 467 passed/3 skipped; gate PASS — commits 4dd2882/b0336b0 |
 
+| 2026-12-02 | P4-06 attribution statements + ACH (API + service tier) | `pytest tests/test_attribution.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 5 fail → green 5 passed (+1 service-tier); matrix 244 passed w/ 5 new routes declared; regression 493 passed/3 skipped; gate PASS — commits 9eba9c0/286fb7f |
+
 ## History
 - 2026-12-01 File created.
