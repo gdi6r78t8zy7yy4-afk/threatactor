@@ -1,0 +1,221 @@
+"""P4-01/P4-02 service-tier tests (unit tier, direct calls, no HTTP).
+
+Per KI-015, HTTP-driven async tests under-report coverage of post-await lines; the real
+decision logic here (error branches, snapshot semantics, link lifecycle) is exercised by
+calling the services directly against a seeded database.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+from db_utils import dsn, fresh_database, pg_params, seed_users
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.core.errors import ConflictError, NotFoundError
+from app.services import campaign_service, technique_service
+
+pytestmark = pytest.mark.integration
+
+TEST_DB = "threatactors_analytical_svc"
+
+ADMIN_EMAIL = "analytical-svc-admin@acme.example"
+
+
+@pytest.fixture(scope="module")
+def svc_db() -> Iterator[str]:
+    def seed(db: str) -> None:
+        seed_users(db, [(ADMIN_EMAIL, "AnalyticalSvc-Admin-Pw1!", "admin", "GREEN")])
+
+    yield from fresh_database(TEST_DB, seed=seed)
+
+
+async def _sql(db: str, stmt: str, *args: Any) -> list[asyncpg.Record]:  # noqa: ANN401
+    conn = await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
+    try:
+        return list(await conn.fetch(stmt, *args))
+    finally:
+        await conn.close()
+
+
+async def _with_engine(db: str, fn: Any) -> Any:  # noqa: ANN401
+    engine = create_async_engine(dsn(db))
+    try:
+        return await fn(engine)
+    finally:
+        await engine.dispose()
+
+
+def _admin_id(rows: list[asyncpg.Record]) -> UUID:
+    return [r["id"] for r in rows if r["email"] == ADMIN_EMAIL][0]  # pgproto.UUID ⊂ uuid.UUID
+
+
+# --------------------------------------------------------------------------- campaigns
+
+
+async def test_campaign_service_lifecycle(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        camp = await campaign_service.create(engine, "Svc Nightfall", "desc", admin)
+        cid = UUID(str(camp["id"]))
+        assert camp["is_active"] is True and camp["created_by"] == admin
+
+        with pytest.raises(ConflictError):  # case-insensitive name collision
+            await campaign_service.create(engine, "svc NIGHTFALL", None, admin)
+
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Svc Link A') RETURNING id"
+        )
+        aid = UUID(str(actor_rows[0]["id"]))
+
+        link = await campaign_service.link_actor(engine, cid, aid, "note", admin)
+        assert link["note"] == "note" and link["added_by"] == admin
+        with pytest.raises(ConflictError):
+            await campaign_service.link_actor(engine, cid, aid, None, admin)
+
+        detail = await campaign_service.get_detail(engine, cid)
+        assert [a["id"] for a in detail["actors"]] == [str(aid)] or \
+               [UUID(str(a["id"])) for a in detail["actors"]] == [aid]
+
+        page = await campaign_service.list_campaigns(engine)
+        assert any(UUID(str(c["id"])) == cid for c in page["items"])
+
+        # Empty PATCH is a no-op returning the current row.
+        same = await campaign_service.update(engine, cid)
+        assert UUID(str(same["id"])) == cid and same["description"] == "desc"
+
+        upd = await campaign_service.update(engine, cid, None, "new desc", False)
+        assert upd["is_active"] is False and upd["description"] == "new desc"
+
+        # Rename into an existing name collides case-insensitively.
+        other = await campaign_service.create(engine, "Svc Other Camp", None, admin)
+        with pytest.raises(ConflictError):
+            await campaign_service.update(engine, UUID(str(other["id"])), name="svc nightfall")
+
+        await campaign_service.unlink_actor(engine, cid, aid)
+        assert (await campaign_service.get_detail(engine, cid))["actors"] == []
+        with pytest.raises(NotFoundError):
+            await campaign_service.unlink_actor(engine, cid, aid)
+
+    await _with_engine(svc_db, run)
+
+
+async def test_campaign_service_error_branches(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+    missing = UUID(int=7)
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        with pytest.raises(NotFoundError):
+            await campaign_service.get_detail(engine, missing)
+        with pytest.raises(NotFoundError):
+            await campaign_service.update(engine, missing, name="Ghost Rename")
+
+        camp = await campaign_service.create(engine, "Svc Boundary Camp", None, admin)
+        cid = UUID(str(camp["id"]))
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Svc Link B') RETURNING id"
+        )
+        aid = UUID(str(actor_rows[0]["id"]))
+
+        with pytest.raises(NotFoundError):  # unknown campaign
+            await campaign_service.link_actor(engine, missing, aid, None, admin)
+        with pytest.raises(NotFoundError):  # unknown actor
+            await campaign_service.link_actor(engine, cid, missing, None, admin)
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- techniques
+
+
+async def test_technique_service_snapshot_stale_and_errors(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Svc Tech Actor') RETURNING id"
+        )
+        aid = UUID(str(actor_rows[0]["id"]))
+
+        src_rows = await _sql(
+            svc_db, "INSERT INTO source (publisher, kind) VALUES ('SvcPub','osint') RETURNING id"
+        )
+        ev_rows = await _sql(
+            svc_db,
+            "INSERT INTO evidence (summary, source_id) VALUES ('svc ev', $1) RETURNING id",
+            str(src_rows[0]["id"]),
+        )
+        ev = UUID(str(ev_rows[0]["id"]))
+
+        await _sql(svc_db, "INSERT INTO attack_technique (technique_id, name, deprecated,"
+                           " source_name, collected_at) VALUES ('T1099','Water Torture',false,"
+                           " 'svc-seed', now())")
+        await _sql(svc_db, "INSERT INTO attack_technique (technique_id, name, deprecated,"
+                           " source_name, collected_at) VALUES ('T1098','Account Manipulation',"
+                           " true, 'svc-seed', now())")
+
+        row = await technique_service.create_mapping(
+            engine, aid, "T1099", "Defense Evasion", admin, evidence_ids=[ev]
+        )
+        assert row["technique_name"] == "Water Torture" and row["stale"] is False
+        assert row["inference_basis"] == "analyst"
+
+        with pytest.raises(ConflictError):  # duplicate (actor, technique, tactic)
+            await technique_service.create_mapping(engine, aid, "T1099", "Defense Evasion", admin)
+
+        stale_row = await technique_service.create_mapping(
+            engine, aid, "T1098", "Persistence", admin
+        )
+        assert stale_row["stale"] is True  # deprecated catalog row ⇒ flagged on read
+
+        page = await technique_service.list_mappings(engine, aid)
+        by_tid = {m["technique_id"]: m for m in page["items"]}
+        assert set(by_tid) == {"T1099", "T1098"}
+        assert by_tid["T1099"]["evidence_ids"] == [str(ev)]
+        assert by_tid["T1098"]["stale"] is True
+
+        # Snapshot immutability: catalog rename must not rewrite the stored name.
+        await _sql(
+            svc_db, "UPDATE attack_technique SET name = 'Renamed' WHERE technique_id='T1099'"
+        )
+        remapped = await technique_service.list_mappings(engine, aid)
+        after = {m["technique_id"]: m for m in remapped["items"]}
+        assert after["T1099"]["technique_name"] == "Water Torture"
+
+        await technique_service.delete_mapping(engine, aid, UUID(str(row["id"])))
+        remaining = await technique_service.list_mappings(engine, aid)
+        assert [m["technique_id"] for m in remaining["items"]] == ["T1098"]
+        with pytest.raises(NotFoundError):
+            await technique_service.delete_mapping(engine, aid, UUID(str(row["id"])))
+
+    await _with_engine(svc_db, run)
+
+
+async def test_technique_service_not_found_branches(svc_db: str) -> None:
+    admin = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+    missing = UUID(int=11)
+
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        with pytest.raises(NotFoundError):  # unknown actor
+            await technique_service.create_mapping(engine, missing, "T1098", "X", admin)
+
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Svc Tech Actor 2') RETURNING id"
+        )
+        aid = UUID(str(actor_rows[0]["id"]))
+        with pytest.raises(NotFoundError):  # unknown technique
+            await technique_service.create_mapping(engine, aid, "T9999", "X", admin)
+
+        await _sql(svc_db, "INSERT INTO attack_technique (technique_id, name, source_name,"
+                           " collected_at) VALUES ('T1097','Ghost Catalog','svc-seed', now())"
+                           " ON CONFLICT DO NOTHING")
+        with pytest.raises(NotFoundError):  # unknown evidence
+            await technique_service.create_mapping(engine, aid, "T1097", "X", admin,
+                                                   evidence_ids=[missing])
+
+    await _with_engine(svc_db, run)

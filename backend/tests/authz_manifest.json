@@ -17,6 +17,12 @@
     "reader": "deny_403",
     "unauth": "deny_401"
   },
+  "DELETE /api/v1/campaigns/{campaign_id}/actors/{actor_id}": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
   "DELETE /api/v1/protected-scopes/{scope_id}": {
     "admin": "allowed",
     "analyst": "deny_403",
@@ -59,6 +65,18 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/campaigns": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/campaigns/{campaign_id}": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/collection-runs": {
     "admin": "allowed",
     "analyst": "allowed",
@@ -96,6 +114,12 @@
     "unauth": "deny_401"
   },
   "PATCH /api/v1/actors/{actor_id}": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "PATCH /api/v1/campaigns/{campaign_id}": {
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "deny_403",
@@ -184,6 +208,18 @@
     "analyst": "public",
     "reader": "public",
     "unauth": "public"
+  },
+  "POST /api/v1/campaigns": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/campaigns/{campaign_id}/actors": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
   },
   "POST /api/v1/collection-runs/{name}/trigger": {
     "admin": "allowed",
