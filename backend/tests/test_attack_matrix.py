@@ -115,10 +115,12 @@ async def test_matrix_two_channel_encoding_and_deprecated_flag(
     await _tech(mtx_db, "T9999", "Retired Legacy Tech", deprecated=True)
 
     # T1059: analyst (observed) + rule-derived (inferred) → both channels on one cell.
-    await _mapping(mtx_db, a, "T1059", "execution", "analyst", "Command and Scripting Interpreter")
-    await _mapping(mtx_db, a, "T1059", "execution", "rule-derived", "Command and Scripting Interpreter")
+    name_1059 = "Command and Scripting Interpreter"
+    await _mapping(mtx_db, a, "T1059", "execution", "analyst", name_1059)
+    await _mapping(mtx_db, a, "T1059", "execution", "rule-derived", name_1059)
     # T1486: source-asserted only → observed channel.
-    await _mapping(mtx_db, a, "T1486", "impact", "source-asserted", "Data Encrypted for Impact")
+    name_1486 = "Data Encrypted for Impact"
+    await _mapping(mtx_db, a, "T1486", "impact", "source-asserted", name_1486)
     # Deprecated technique stays visible, flagged.
     await _mapping(mtx_db, a, "T9999", "execution", "analyst", "Retired Legacy Tech")
 

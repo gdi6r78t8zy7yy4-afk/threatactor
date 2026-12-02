@@ -159,3 +159,69 @@ async def delete_mapping(engine: AsyncEngine, actor_id: UUID, mapping_id: UUID) 
         )
         if result.rowcount == 0:
             raise NotFoundError("Mapping not found.")
+
+
+# --------------------------------------------------------------------------- matrix feed (P5-02)
+
+_OBSERVED_BASES = {"analyst", "source-asserted"}
+
+
+async def attack_matrix(engine: AsyncEngine, actor_id: UUID) -> dict[str, Any]:
+    """Two-channel matrix cells: observed vs inferred provenance, deprecated flagged.
+
+    Grouping happens in Python over a deterministic scan — the row count is bounded by an
+    actor's mappings, so SQL grouping would only obscure the channel semantics.
+    """
+    async with engine.begin() as conn:
+        actor = (
+            await conn.execute(
+                text("SELECT 1 FROM threat_actor WHERE id = :aid"), {"aid": str(actor_id)}
+            )
+        ).first()
+        if actor is None:
+            raise NotFoundError("Actor not found.")
+
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT m.tactic, m.technique_id, m.technique_name,"  # nosec B608 — const cols
+                    " m.inference_basis::text AS basis, t.deprecated"
+                    " FROM technique_mapping m"
+                    " JOIN attack_technique t ON t.technique_id = m.technique_id"
+                    " WHERE m.actor_id = :aid"
+                    " ORDER BY m.tactic ASC, m.technique_id ASC"
+                ),
+                {"aid": str(actor_id)},
+            )
+        ).mappings().all()
+
+    tactics: dict[str, dict[str, dict[str, Any]]] = {}
+    for r in rows:
+        cells = tactics.setdefault(str(r["tactic"]), {})
+        cell = cells.get(str(r["technique_id"]))
+        if cell is None:
+            cell = {
+                "technique_id": str(r["technique_id"]),
+                "technique_name": str(r["technique_name"]),
+                "channels": set(),
+                "mapping_count": 0,
+                "deprecated": bool(r["deprecated"]),
+            }
+            cells[str(r["technique_id"])] = cell
+        channel = "observed" if r["basis"] in _OBSERVED_BASES else "inferred"
+        cell["channels"].add(channel)
+        cell["mapping_count"] += 1
+
+    return {
+        "actor_id": actor_id,
+        "tactics": [
+            {
+                "tactic": tactic,
+                "techniques": [
+                    {**cell, "channels": sorted(cell["channels"])}
+                    for cell in sorted(tactics[tactic].values(), key=lambda c: c["technique_id"])
+                ],
+            }
+            for tactic in sorted(tactics)
+        ],
+    }

@@ -47,6 +47,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/actors/{actor_id}/attack-matrix": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/actors/{actor_id}/graph": {
     "admin": "allowed",
     "analyst": "allowed",

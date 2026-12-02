@@ -683,3 +683,41 @@ async def test_graph_service_truncation_and_cycle_guard(svc_db: str) -> None:
         assert len(ids) == len(set(ids))  # no node repeats despite the cycle
 
     await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- attack matrix
+
+
+async def test_attack_matrix_service_channels_and_deprecated(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        with pytest.raises(NotFoundError):  # unknown actor
+            await technique_service.attack_matrix(engine, UUID(int=71))
+
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Matrix Svc A') RETURNING id"
+        )
+        a = UUID(str(actor_rows[0]["id"]))
+        empty = await technique_service.attack_matrix(engine, a)
+        assert empty["tactics"] == []
+
+        await _sql(
+            svc_db,
+            "INSERT INTO attack_technique (technique_id, name, matrix, source_name,"
+            " collected_at, deprecated) VALUES ('T8001','Svc Tech','enterprise',"
+            "'mitre-attack', now(), true)",
+        )
+        for basis in ("analyst", "rule-derived"):
+            await _sql(
+                svc_db,
+                "INSERT INTO technique_mapping (actor_id, technique_id, technique_name,"
+                " matrix, tactic, inference_basis) VALUES ($1,'T8001','Svc Tech',"
+                "'enterprise','execution',$2)",
+                str(a), basis,
+            )
+
+        body = await technique_service.attack_matrix(engine, a)
+        cell = body["tactics"][0]["techniques"][0]
+        assert cell["channels"] == ["inferred", "observed"]
+        assert cell["deprecated"] is True and cell["mapping_count"] == 2
+
+    await _with_engine(svc_db, run)

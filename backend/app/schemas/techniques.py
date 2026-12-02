@@ -35,3 +35,21 @@ class TechniqueMappingRow(BaseModel):
 class TechniqueMappingPage(BaseModel):
     total: int
     items: list[TechniqueMappingRow]
+
+
+class MatrixCell(BaseModel):
+    technique_id: str
+    technique_name: str
+    channels: list[str]  # sorted subset of {observed, inferred} — provenance, not confidence
+    mapping_count: int
+    deprecated: bool
+
+
+class MatrixTactic(BaseModel):
+    tactic: str
+    techniques: list[MatrixCell]
+
+
+class AttackMatrixResponse(BaseModel):
+    actor_id: UUID
+    tactics: list[MatrixTactic]

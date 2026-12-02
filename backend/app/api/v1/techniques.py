@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.api.deps import get_engine, require_csrf, require_roles
 from app.schemas.techniques import (
+    AttackMatrixResponse,
     TechniqueMappingCreate,
     TechniqueMappingPage,
     TechniqueMappingRow,
@@ -39,6 +40,16 @@ async def _audit(
         engine, action, actor_user_id=principal["user_id"], target_type="technique_mapping",
         target_id=target_id, details=details, request_id=_request_id(request),
     )
+
+
+@router.get("/{actor_id}/attack-matrix", response_model=AttackMatrixResponse)
+async def get_attack_matrix(
+    actor_id: UUID,
+    _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
+    engine: AsyncEngine = Depends(get_engine),
+) -> AttackMatrixResponse:
+    result = await technique_service.attack_matrix(engine, actor_id)
+    return AttackMatrixResponse.model_validate(result)
 
 
 @router.get("/{actor_id}/technique-mappings", response_model=TechniqueMappingPage)

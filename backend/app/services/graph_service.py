@@ -40,8 +40,9 @@ async def _label(conn: Any, etype: str, eid: str) -> str | None:  # noqa: ANN401
     if table is None:  # pragma: no cover — registry restricts entity pairs to these two
         return None
     row = (
-        await conn.execute(  # nosec B608 — const table map
-            text(f"SELECT name FROM {table} WHERE id = CAST(:i AS uuid)"), {"i": eid}
+        await conn.execute(
+            text(f"SELECT name FROM {table} WHERE id = CAST(:i AS uuid)"),  # nosec B608 — const table map
+            {"i": eid},
         )
     ).scalar()
     return str(row) if row is not None else etype
