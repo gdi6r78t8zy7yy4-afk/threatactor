@@ -15,6 +15,7 @@ from app.api.v1.correlation_rules import router as correlation_rules_router
 from app.api.v1.diamond import router as diamond_router
 from app.api.v1.entity_merges import merges_router
 from app.api.v1.entity_merges import router as entity_candidates_router
+from app.api.v1.graph import router as graph_router
 from app.api.v1.health import router as health_router
 from app.api.v1.relationships import router as relationships_router
 from app.api.v1.runs import router as runs_router
@@ -38,5 +39,6 @@ api_router.include_router(campaigns_router)
 api_router.include_router(attribution_router)
 api_router.include_router(diamond_router)
 api_router.include_router(correlation_rules_router)
+api_router.include_router(graph_router)
 api_router.include_router(relationships_router)
 api_router.include_router(scoring_router)

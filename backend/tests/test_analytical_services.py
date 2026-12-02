@@ -23,6 +23,7 @@ from app.services import (
     campaign_service,
     correlation_service,
     diamond_service,
+    graph_service,
     relationship_service,
     scoring_service,
     technique_service,
@@ -627,5 +628,58 @@ async def test_scoring_service_validation_and_honest_nulls(svc_db: str) -> None:
         assert all(dims[n]["score"] is None for n in
                    ("capability", "intent", "opportunity", "target_relevance", "activity"))
         assert all(len(d["rationale"]) > 10 for d in dims.values())
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- graph
+
+
+async def test_graph_service_truncation_and_cycle_guard(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        actor_rows = await _sql(
+            svc_db, "INSERT INTO threat_actor (name) VALUES ('Graph Svc Root') RETURNING id"
+        )
+        root = UUID(str(actor_rows[0]["id"]))
+
+        with pytest.raises(NotFoundError):  # unknown actor
+            await graph_service.actor_graph(engine, UUID(int=61), depth=2)
+
+        # Star of 7 peers → cap 5 renders, degree_total honest.
+        peer_ids: list[str] = []
+        for i in range(7):
+            pr = await _sql(
+                svc_db, "INSERT INTO threat_actor (name) VALUES ($1) RETURNING id", f"GS Peer {i}"
+            )
+            peer_ids.append(str(pr[0]["id"]))
+        et = await _sql(
+            svc_db, "SELECT id FROM edge_type_registry WHERE slug='shares-infrastructure'"
+        )
+        for pid in peer_ids:
+            await _sql(
+                svc_db,
+                "INSERT INTO relationship (src_type, src_id, dst_type, dst_id, edge_type_id,"
+                " confidence, review_state, created_by) VALUES ('threat_actor',$1,'threat_actor',"
+                "$2,$3,'assessed','accepted','manual')",
+                str(root), pid, str(et[0]["id"]),
+            )
+
+        g = await graph_service.actor_graph(engine, root, depth=1)
+        assert len(g["nodes"]) == 6 and g["truncated"] is True
+        rnode = next(n for n in g["nodes"] if n["id"] == str(root))
+        assert rnode["degree_total"] == 7 and rnode["truncated"] is True
+
+        # Cycle: triangle among three peers of root — each node once, induced edge closes it.
+        p1, p2 = peer_ids[0], peer_ids[1]
+        await _sql(
+            svc_db,
+            "INSERT INTO relationship (src_type, src_id, dst_type, dst_id, edge_type_id,"
+            " confidence, review_state, created_by) VALUES ('threat_actor',$1,'threat_actor',"
+            "$2,$3,'assessed','accepted','manual')",
+            p1, p2, str(et[0]["id"]),
+        )
+        g2 = await graph_service.actor_graph(engine, root, depth=2)
+        ids = [n["id"] for n in g2["nodes"]]
+        assert len(ids) == len(set(ids))  # no node repeats despite the cycle
 
     await _with_engine(svc_db, run)

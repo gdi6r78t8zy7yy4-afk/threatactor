@@ -128,7 +128,8 @@ async def test_graph_depth_and_node_shape(graph_db: str, app) -> None:  # type: 
         assert r0.status_code == 200, r0.text
         g0 = r0.json()
         assert [n["id"] for n in g0["nodes"]] == [a]
-        assert g0["edges"] == [] and g0["truncated"] is False
+        # depth 0 renders none of the root's neighbours — "showing 0 of M" is truncation.
+        assert g0["edges"] == [] and g0["truncated"] is True
 
         # default depth = 2 → A,B,C only
         rd = await ac.get(f"/api/v1/actors/{a}/graph", cookies=cookies)
