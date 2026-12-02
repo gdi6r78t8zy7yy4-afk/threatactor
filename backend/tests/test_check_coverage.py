@@ -33,7 +33,9 @@ def _frontend_json(tmp: Path, stmts: float) -> Path:
     return p
 
 
-def _run(backend: Path, frontend: Path, baseline: Path | None = None) -> subprocess.CompletedProcess[str]:
+def _run(
+    backend: Path, frontend: Path, baseline: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     cmd = [sys.executable, str(SCRIPT), "--backend-json", str(backend),
            "--frontend-summary", str(frontend)]
     if baseline:
@@ -75,7 +77,7 @@ def test_regression_below_baseline_fails_even_above_floors(tmp_path: Path) -> No
                                     "frontend_logic": 98.0}))
     b = _backend_json(tmp_path, overall=89.4, services=99.0)  # -0.1 vs baseline, above floor
     f = _frontend_json(tmp_path, stmts=98.0)
-    r = _run(b, f)
+    r = _run(b, f, baseline)
     assert r.returncode != 0 and "regression" in (r.stdout + r.stderr).lower()
 
 
