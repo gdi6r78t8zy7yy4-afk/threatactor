@@ -89,7 +89,8 @@ async def _seed_technique(
     await _sql(
         db,
         "INSERT INTO attack_technique (technique_id, name, deprecated, matrix, source_name,"
-        " collected_at) VALUES ($1,$2,$3,$4,'test-seed', now())",
+        " collected_at) VALUES ($1,$2,$3,$4,'test-seed', now())"
+        " ON CONFLICT (technique_id) DO NOTHING",
         tid, name, deprecated, matrix,
     )
 
@@ -153,7 +154,8 @@ async def test_create_get_delete_with_snapshot_and_evidence(
     audit = await _sql(
         tech_db, "SELECT action FROM audit_log WHERE target_type='technique_mapping'"
     )
-    assert {"technique_mapping.created", "technique_mapping.deleted"} <= {r["action"] for r in audit}
+    actions = {r["action"] for r in audit}
+    assert {"technique_mapping.created", "technique_mapping.deleted"} <= actions
 
 
 async def test_parent_mapping_does_not_imply_children(tech_db: str, app) -> None:  # type: ignore[no-untyped-def]

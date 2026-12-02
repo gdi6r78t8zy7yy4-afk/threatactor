@@ -14,6 +14,7 @@ from app.api.v1.entity_merges import router as entity_candidates_router
 from app.api.v1.health import router as health_router
 from app.api.v1.runs import router as runs_router
 from app.api.v1.runs import sources_router as sources_api_router
+from app.api.v1.techniques import router as techniques_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -26,3 +27,4 @@ api_router.include_router(entity_candidates_router)
 api_router.include_router(merges_router)
 api_router.include_router(runs_router)
 api_router.include_router(sources_api_router)
+api_router.include_router(techniques_router)

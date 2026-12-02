@@ -5,6 +5,12 @@
     "reader": "deny_403",
     "unauth": "deny_401"
   },
+  "DELETE /api/v1/actors/{actor_id}/technique-mappings/{mapping_id}": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
   "DELETE /api/v1/api-tokens/{token_id}": {
     "admin": "allowed",
     "analyst": "deny_403",
@@ -30,6 +36,12 @@
     "unauth": "deny_401"
   },
   "GET /api/v1/actors/{actor_id}/assessments": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
+  "GET /api/v1/actors/{actor_id}/technique-mappings": {
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "allowed",
@@ -138,6 +150,12 @@
     "unauth": "deny_401"
   },
   "POST /api/v1/actors/{actor_id}/targets": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
+  "POST /api/v1/actors/{actor_id}/technique-mappings": {
     "admin": "allowed",
     "analyst": "allowed",
     "reader": "deny_403",
