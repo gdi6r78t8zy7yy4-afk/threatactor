@@ -7,6 +7,7 @@ calling the services directly against a seeded database.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
@@ -955,5 +956,32 @@ async def test_report_service_tlp_boundary_write_and_publish(svc_db: str) -> Non
         await _sql(svc_db, "UPDATE evidence SET tlp_marking = 'GREEN' WHERE id = $1", clear)
         pub = await report_service.publish(engine, UUID(str(rep["id"])))
         assert pub["status"] == "published"
+
+    await _with_engine(svc_db, run)
+
+
+# --------------------------------------------------------------------------- report export
+
+
+async def test_report_service_export_published_only_and_deterministic(svc_db: str) -> None:
+    async def run(engine: Any) -> None:  # noqa: ANN401
+        uid = _admin_id(await _sql(svc_db, "SELECT id, email FROM users"))
+        rep = await report_service.create(
+            engine, title="Svc Export", report_type="strategic", tlp="GREEN",
+            sections=[{"heading": "J", "kind": "assessment", "text": "x"}], created_by=uid,
+        )
+        rid = UUID(str(rep["id"]))
+
+        with pytest.raises(ConflictError):  # drafts never leave the boundary
+            await report_service.export(engine, rid, fmt="md")
+            await report_service.export(engine, rid, fmt="json")
+
+        await report_service.publish(engine, rid)
+        md1 = await report_service.export(engine, rid, fmt="md")
+        md2 = await report_service.export(engine, rid, fmt="md")
+        assert md1 == md2 and md1.splitlines()[0] == "**TLP:GREEN**"
+
+        js = json.loads(await report_service.export(engine, rid, fmt="json"))
+        assert list(js)[:2] == ["tlp", "title"]  # handling caveat precedes content
 
     await _with_engine(svc_db, run)

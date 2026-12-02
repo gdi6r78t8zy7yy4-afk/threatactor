@@ -7,10 +7,10 @@ mutations after authentication so unauthenticated callers get 401 before any tok
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.api.deps import get_engine, require_csrf, require_roles
@@ -94,6 +94,18 @@ async def update_report(
     )
     await _audit(request, engine, "report.updated", principal, report)
     return ReportRow.model_validate(report)
+
+
+@router.get("/{report_id}/export")
+async def export_report(
+    report_id: UUID,
+    fmt: Annotated[Literal["md", "json"], Query(alias="format")],
+    _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
+    engine: AsyncEngine = Depends(get_engine),
+) -> Response:
+    content = await report_service.export(engine, report_id, fmt=fmt)
+    media = "text/markdown; charset=utf-8" if fmt == "md" else "application/json"
+    return Response(content=content.encode("utf-8"), media_type=media)
 
 
 @router.post("/{report_id}/publish", response_model=ReportRow)

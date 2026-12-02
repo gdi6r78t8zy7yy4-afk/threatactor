@@ -338,7 +338,9 @@ async def test_draft_export_refused_published_only(rep_db: str, app) -> None:  #
 
 async def test_markdown_export_banner_sections_refs_and_stability(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
     cookies, hdrs = await _login(app, "analyst")
-    actor = await _sql(rep_db, "INSERT INTO threat_actor (name) VALUES ('Export Actor') RETURNING id")
+    actor = await _sql(
+        rep_db, "INSERT INTO threat_actor (name) VALUES ('Export Actor') RETURNING id"
+    )
     aid = str(actor[0]["id"])
 
     async with _client(app) as ac:

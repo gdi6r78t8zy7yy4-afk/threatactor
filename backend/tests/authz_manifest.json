@@ -197,6 +197,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/reports/{report_id}/export": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/sources": {
     "admin": "allowed",
     "analyst": "allowed",

@@ -331,3 +331,55 @@ async def redraft(
                  " WHERE id = CAST(:i AS uuid)"), {"i": str(report_id)}
         )
     return await get(engine, report_id)
+
+
+# --------------------------------------------------------------------------- export (P6-04)
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    """Stdlib-only deterministic Markdown. TLP banner first — handling caveat precedes content."""
+    lines = [f"**TLP:{report['tlp']}**", "", f"# {report['title']}", ""]
+    for sec in report["sections"]:
+        lines.append(f"## {sec['heading']}")
+        lines.append("")
+        lines.append(f"_**[{sec['kind']}]**_")  # kind label — readers never guess content type
+        lines.append("")
+        lines.append(sec["text"])
+        refs = sec.get("references", [])
+        if refs:
+            lines += ["", "References:"]
+            for ref in refs:
+                lines.append(f"- {ref['entity_type']} `{ref['entity_id']}` — {ref['label']}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_json(report: dict[str, Any]) -> str:
+    """Key order is part of the contract: tlp,title precede content; deterministic bytes."""
+    obj = {
+        "tlp": report["tlp"],
+        "title": report["title"],
+        "report_type": report["report_type"],
+        "sections": [
+            {
+                "heading": sec["heading"],
+                "kind": sec["kind"],
+                "text": sec["text"],
+                "references": [
+                    {"entity_type": r["entity_type"], "entity_id": str(r["entity_id"]),
+                     "label": r.get("label", "(deleted)")}
+                    for r in sec.get("references", [])
+                ],
+            }
+            for sec in report["sections"]
+        ],
+    }
+    return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
+
+
+async def export(engine: AsyncEngine, report_id: UUID, *, fmt: str) -> str:
+    """Published-only: drafts are unfinished analysis and must not leave the boundary."""
+    report = await get(engine, report_id)  # TLP render filter (P6-03) applies here too
+    if report["status"] != "published":
+        raise ConflictError(f"Only published reports can be exported (status={report['status']}).")
+    return render_markdown(report) if fmt == "md" else render_json(report)
