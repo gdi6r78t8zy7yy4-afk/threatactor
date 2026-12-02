@@ -22,8 +22,7 @@ ACTOR_DB = "threatactors_actor_test"
 
 @pytest.fixture(scope="module")
 def actor_db() -> Iterator[str]:
-    with fresh_database(ACTOR_DB) as db:
-        yield db
+    yield from fresh_database(ACTOR_DB)
 
 
 def _sql(db: str, stmt: str, *args: Any) -> list[asyncpg.Record]:
