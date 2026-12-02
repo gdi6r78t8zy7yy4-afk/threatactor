@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+
+import pytest
 import subprocess
 import sys
 from pathlib import Path
@@ -85,3 +87,28 @@ def test_missing_backend_file_fails_loudly(tmp_path: Path) -> None:
     f = _frontend_json(tmp_path, stmts=98.0)
     r = _run(tmp_path / "nope.json", f)
     assert r.returncode != 0 and "not found" in (r.stdout + r.stderr).lower()
+
+
+def test_emit_baseline_writes_current_metrics(tmp_path: Path) -> None:
+    b = _backend_json(tmp_path, overall=89.0, services=99.0)
+    f = _frontend_json(tmp_path, stmts=98.0)
+    out = tmp_path / "emitted.json"
+    cmd = [sys.executable, str(SCRIPT), "--backend-json", str(b),
+           "--frontend-summary", str(f), "--emit-baseline", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr + r.stdout
+    data = json.loads(out.read_text())
+    assert data["backend_overall"] == pytest.approx(89.0)
+    assert data["backend_services"] == pytest.approx(99.0)
+    assert data["frontend_logic"] == pytest.approx(98.0)
+
+
+def test_emit_baseline_round_trips_as_regression_source(tmp_path: Path) -> None:
+    b = _backend_json(tmp_path, overall=89.0, services=99.0)
+    f = _frontend_json(tmp_path, stmts=98.0)
+    out = tmp_path / "emitted.json"
+    subprocess.run([sys.executable, str(SCRIPT), "--backend-json", str(b),
+                    "--frontend-summary", str(f), "--emit-baseline", str(out)], check=True)
+    b2 = _backend_json(tmp_path, overall=89.0, services=99.0)  # rebuild (tmp file name reused)
+    r = _run(b2, f, out)
+    assert r.returncode == 0  # equal metrics must NOT count as regression
