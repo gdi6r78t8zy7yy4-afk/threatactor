@@ -18,10 +18,11 @@ _READERS = ("reader", "analyst", "admin")
 
 @router.get("/targeting/summary", response_model=TargetingSummary)
 async def get_targeting_summary(
+    sector: str | None = Query(default=None, min_length=1, max_length=200),
     _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
     engine: AsyncEngine = Depends(get_engine),
 ) -> TargetingSummary:
-    return TargetingSummary.model_validate(await analytics_service.targeting_summary(engine))
+    return TargetingSummary.model_validate(await analytics_service.targeting_summary(engine, sector))
 
 
 @router.get("/analytics/top-actors", response_model=TopActorsResponse)

@@ -160,11 +160,12 @@ async def test_targeting_summary_sector_filter_scopes_countries(
 ) -> None:
     """Targeting map sector filter (P5-07): with ?sector=Finance the choropleth must count only
     actors that target Finance. Sectors stay unfiltered so the picker never loses options."""
+    # Module-scoped DB: values must not collide with the aggregation test above.
     a1 = await _actor(feeds_db, "Sector A")
     a2 = await _actor(feeds_db, "Sector B")
     for actor, kind, value in (
-        (a1, "country", "RU"), (a1, "sector", "Finance"),
-        (a2, "country", "RU"), (a2, "country", "DE"), (a2, "sector", "Energy"),
+        (a1, "country", "FR"), (a1, "sector", "Media"),
+        (a2, "country", "FR"), (a2, "country", "ES"), (a2, "sector", "Energy"),
     ):
         await _sql(
             feeds_db, "INSERT INTO actor_target (actor_id, target_kind, value) VALUES ($1,$2,$3)",
@@ -173,17 +174,15 @@ async def test_targeting_summary_sector_filter_scopes_countries(
 
     cookies = await _login(app, "reader")
     async with _client(app) as ac:
-        resp = await ac.get("/api/v1/targeting/summary?sector=Finance", cookies=cookies)
+        resp = await ac.get("/api/v1/targeting/summary?sector=Media", cookies=cookies)
         assert resp.status_code == 200, resp.text
         body = resp.json()
 
     countries = {c["value"]: c["count"] for c in body["countries"]}
-    # Only a1 targets Finance → its RU counts; a2's RU/DE drop out.
-    assert countries == {"RU": 1}
+    # Only a1 targets Media → its FR counts; a2's FR/ES drop out.
+    assert countries.get("FR") == 1 and "ES" not in countries
     sectors = {s["value"]: s["count"] for s in body["sectors"]}
-    assert sectors == {"Finance": 1, "Energy": 1}
-
-        # --------------------------------------------------------------------------- vulnerabilities
+    assert {("Media", 1), ("Energy", 1)} <= set(sectors.items())
 
 
 # --------------------------------------------------------------------------- vulnerabilities

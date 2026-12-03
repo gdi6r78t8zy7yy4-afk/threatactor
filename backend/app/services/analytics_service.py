@@ -53,8 +53,12 @@ async def campaign_timeline(engine: AsyncEngine) -> dict[str, Any]:
     return {"total": len(items), "items": items}
 
 
-async def targeting_summary(engine: AsyncEngine) -> dict[str, Any]:
-    """Country/sector counts across active actors — merged-away profiles excluded."""
+async def targeting_summary(engine: AsyncEngine, sector: str | None = None) -> dict[str, Any]:
+    """Country/sector counts across active actors — merged-away profiles excluded.
+
+    P5-07 map filter: with `sector`, country counts include only actors that target that
+    sector; the sector list itself stays unfiltered so the picker never loses options.
+    """
     async with engine.begin() as conn:
         rows = (
             await conn.execute(
@@ -64,9 +68,16 @@ async def targeting_summary(engine: AsyncEngine) -> dict[str, Any]:
                     " FROM actor_target t JOIN threat_actor a ON a.id = t.actor_id"
                     " AND a.is_active"
                     " WHERE t.target_kind IN ('country', 'sector')"
+                    "   AND (t.target_kind = 'sector'"
+                    "        OR NOT :by_sector"
+                    "        OR EXISTS ("
+                    "            SELECT 1 FROM actor_target s"
+                    "            WHERE s.actor_id = t.actor_id"
+                    "              AND s.target_kind = 'sector' AND s.value = :sector))"
                     " GROUP BY t.target_kind, t.value"
                     " ORDER BY count(*) DESC, t.value ASC"
-                )
+                ),
+                {"by_sector": sector is not None, "sector": sector or ""},
             )
         ).mappings().all()
 
