@@ -8,6 +8,7 @@ so a published assessment can never silently drift from what was distributed.
 
 from __future__ import annotations
 
+import io
 import json
 from collections.abc import Iterator
 from typing import Any
@@ -331,7 +332,7 @@ async def test_draft_export_refused_published_only(rep_db: str, app) -> None:  #
             "/api/v1/reports", cookies=cookies, headers=hdrs, json=_body(title="Draft Only")
         )
         rid = created.json()["id"]
-        for fmt in ("md", "json"):
+        for fmt in ("md", "json", "docx", "pdf"):  # P6-05: binary formats share the gate
             r = await ac.get(f"/api/v1/reports/{rid}/export?format={fmt}", cookies=cookies)
             assert r.status_code == 409, f"{fmt}: {r.text}"
 
@@ -396,6 +397,83 @@ async def test_export_reader_allowed_and_bad_format_422(rep_db: str, app) -> Non
         assert ok.status_code == 200 and "TLP:" in ok.text.splitlines()[0]
 
         bad = await ac.get(
-            f"/api/v1/reports/{rid}/export?format=pdf", cookies=reader_cookies
+            f"/api/v1/reports/{rid}/export?format=xml", cookies=reader_cookies
         )
-        assert bad.status_code == 422  # pdf arrives with P6-05 deps, not before
+        assert bad.status_code == 422  # unknown formats still rejected at the boundary
+
+
+DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+async def test_docx_export_structure_banner_and_refs(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    """python-docx render must carry the same content contract as md/json: TLP banner first,
+    title, section headings, kind labels, text and resolved references — parsed back out."""
+    from docx import Document
+
+    cookies, hdrs = await _login(app, "analyst")
+    actor = await _sql(
+        rep_db, "INSERT INTO threat_actor (name) VALUES ('Docx Actor') RETURNING id"
+    )
+    aid = str(actor[0]["id"])
+
+    async with _client(app) as ac:
+        created = await ac.post(
+            "/api/v1/reports", cookies=cookies, headers=hdrs, json=_body(title="DOCX Export")
+        )
+        rid = created.json()["id"]
+        body = _body(title="DOCX Export")
+        body["sections"][0]["references"] = [{"entity_type": "threat_actor", "entity_id": aid}]
+        await ac.put(f"/api/v1/reports/{rid}", cookies=cookies, headers=hdrs, json=body)
+        await ac.post(f"/api/v1/reports/{rid}/publish", cookies=cookies, headers=hdrs)
+
+        r = await ac.get(f"/api/v1/reports/{rid}/export?format=docx", cookies=cookies)
+        assert r.status_code == 200, r.text
+        assert r.headers["content-type"].startswith(DOCX_MEDIA)
+
+        doc = Document(io.BytesIO(r.content))
+        paras = [p.text for p in doc.paragraphs if p.text.strip()]
+        assert "TLP:AMBER" in paras[0]  # handling caveat precedes content, same rule as md
+        assert "DOCX Export" in paras[1]
+        joined = "\n".join(paras)
+        assert "Key judgement" in joined and "[assessment]" in joined  # kind labels rendered
+        assert "Observed activity" in joined and "[fact]" in joined
+        assert "Docx Actor" in joined and aid in joined  # refs resolved, ids preserved
+
+        reader_cookies, _ = await _login(app, "reader")
+        ok = await ac.get(f"/api/v1/reports/{rid}/export?format=docx", cookies=reader_cookies)
+        assert ok.status_code == 200 and ok.content == r.content
+
+
+async def test_pdf_export_media_type_magic_and_shared_blocks(rep_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    """PDF bytes are validated by container magic + the shared block model (single source of
+    truth for all four formats); jsdom-style text extraction from PDF streams is out of scope."""
+    from app.services import report_service
+
+    cookies, hdrs = await _login(app, "analyst")
+    rid = await _publish_simple(app, cookies, hdrs, title="PDF Export")
+
+    async with _client(app) as ac:
+        r = await ac.get(f"/api/v1/reports/{rid}/export?format=pdf", cookies=cookies)
+        assert r.status_code == 200, r.text
+        assert r.headers["content-type"].startswith("application/pdf")
+        assert r.content[:5] == b"%PDF-" and len(r.content) > 1000
+
+        reader_cookies, _ = await _login(app, "reader")
+        ok = await ac.get(f"/api/v1/reports/{rid}/export?format=pdf", cookies=reader_cookies)
+        assert ok.status_code == 200 and len(ok.content) > 1000
+
+    # Content equivalence by construction: every renderer consumes the same block model, so
+    # "same rendered content as md/json" is structural — blocks carry banner/title/sections.
+    from uuid import UUID as _UUID
+
+    report = await report_service.get(_engine(rep_db), _UUID(rid))
+    blocks = report_service.export_blocks(report)
+    assert blocks["tlp"] == "AMBER" and blocks["title"] == "PDF Export"
+    assert [b["heading"] for b in blocks["sections"]] == ["Key judgement", "Observed activity"]
+    assert blocks["sections"][0]["kind"] == "assessment"
+
+
+def _engine(dsn_str: str):  # type: ignore[no-untyped-def]  # noqa: ANN202
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    return create_async_engine(dsn_str)
