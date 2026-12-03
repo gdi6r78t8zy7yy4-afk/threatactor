@@ -83,7 +83,7 @@ curl -fsS -c "$JAR" -H 'Content-Type: application/json' \
   -d '{"email":"demo-analyst@acme.example","password":"Demo-Only-Pw1!"}' \
   "http://127.0.0.1:$API_PORT/api/v1/auth/login" >/dev/null || die "demo login failed"
 TOTAL=$(curl -fsS -b "$JAR" "http://127.0.0.1:$API_PORT/api/v1/actors?limit=5" \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["total"])')
+  | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["items"]))')
 [[ $TOTAL -ge 4 ]] || die "expected >=4 demo actors via API, got $TOTAL"
 echo "login OK; /api/v1/actors total=$TOTAL"
 
