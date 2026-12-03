@@ -96,16 +96,26 @@ async def update_report(
     return ReportRow.model_validate(report)
 
 
+_EXPORT_MEDIA: dict[str, str] = {
+    "md": "text/markdown; charset=utf-8",
+    "json": "application/json",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pdf": "application/pdf",
+}
+
+
 @router.get("/{report_id}/export")
 async def export_report(
     report_id: UUID,
-    fmt: Annotated[Literal["md", "json"], Query(alias="format")],
+    fmt: Annotated[Literal["md", "json", "docx", "pdf"], Query(alias="format")],
     _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
     engine: AsyncEngine = Depends(get_engine),
 ) -> Response:
-    content = await report_service.export(engine, report_id, fmt=fmt)
-    media = "text/markdown; charset=utf-8" if fmt == "md" else "application/json"
-    return Response(content=content.encode("utf-8"), media_type=media)
+    if fmt in ("docx", "pdf"):  # binary formats share the published-only + TLP gate (P6-05)
+        content = await report_service.export_binary(engine, report_id, fmt=fmt)
+    else:
+        content = (await report_service.export(engine, report_id, fmt=fmt)).encode("utf-8")
+    return Response(content=content, media_type=_EXPORT_MEDIA[fmt])
 
 
 @router.post("/{report_id}/publish", response_model=ReportRow)

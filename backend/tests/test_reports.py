@@ -466,7 +466,11 @@ async def test_pdf_export_media_type_magic_and_shared_blocks(rep_db: str, app) -
     # "same rendered content as md/json" is structural — blocks carry banner/title/sections.
     from uuid import UUID as _UUID
 
-    report = await report_service.get(_engine(rep_db), _UUID(rid))
+    eng = _engine(dsn(rep_db))
+    try:
+        report = await report_service.get(eng, _UUID(rid))
+    finally:
+        await eng.dispose()  # module-scoped DB teardown chokes on leaked pools
     blocks = report_service.export_blocks(report)
     assert blocks["tlp"] == "AMBER" and blocks["title"] == "PDF Export"
     assert [b["heading"] for b in blocks["sections"]] == ["Key judgement", "Observed activity"]

@@ -11,6 +11,7 @@ are never frozen into the body.
 
 from __future__ import annotations
 
+import io
 import json
 from typing import Any
 from uuid import UUID
@@ -377,9 +378,103 @@ def render_json(report: dict[str, Any]) -> str:
     return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
 
 
-async def export(engine: AsyncEngine, report_id: UUID, *, fmt: str) -> str:
+def export_blocks(report: dict[str, Any]) -> dict[str, Any]:
+    """Single content model every renderer consumes — md/json/docx/pdf are four serialisations
+    of the same blocks, so 'same rendered content' is structural, not a convention."""
+    return {
+        "tlp": report["tlp"],
+        "title": report["title"],
+        "sections": [
+            {
+                "heading": sec["heading"],
+                "kind": sec["kind"],
+                "text": sec["text"],
+                "references": [
+                    {"entity_type": r["entity_type"], "entity_id": str(r["entity_id"]),
+                     "label": r.get("label", "(deleted)")}
+                    for r in sec.get("references", [])
+                ],
+            }
+            for sec in report["sections"]
+        ],
+    }
+
+
+def render_docx(report: dict[str, Any]) -> bytes:
+    """DOCX via python-docx. Same ordering contract as Markdown: TLP banner precedes content."""
+    from docx import Document
+
+    blocks = export_blocks(report)
+    doc = Document()
+    banner = doc.add_paragraph()
+    banner.add_run(f"TLP:{blocks['tlp']}").bold = True  # handling caveat first, always
+    doc.add_heading(blocks["title"], level=0)
+    for sec in blocks["sections"]:
+        doc.add_heading(sec["heading"], level=2)
+        kind_p = doc.add_paragraph()
+        kind_p.add_run(f"[{sec['kind']}]").bold = True  # kind label — readers never guess
+        for para in sec["text"].splitlines():
+            if para.strip():
+                doc.add_paragraph(para)
+        if sec["references"]:
+            doc.add_paragraph("References:")
+            for ref in sec["references"]:
+                doc.add_paragraph(
+                    f"{ref['entity_type']} `{ref['entity_id']}` — {ref['label']}"
+                )
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def render_pdf(report: dict[str, Any]) -> bytes:
+    """PDF via reportlab platypus. Text is escaped for the PDF markup; newlines become breaks."""
+    from reportlab.lib.colors import HexColor
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+    blocks = export_blocks(report)
+    styles = getSampleStyleSheet()
+    banner_style = styles["Normal"].clone("TlpBanner")
+    banner_style.textColor = HexColor("#b45309")  # amber-700 — handling stays visible
+
+    def para(text: str, style: Any) -> Paragraph:  # noqa: ANN401
+        escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return Paragraph(escaped.replace("\n", "<br/>"), style)
+
+    story: list[Any] = [para(f"TLP:{blocks['tlp']}", banner_style), Spacer(1, 8)]
+    story.append(para(blocks["title"], styles["Title"]))
+    for sec in blocks["sections"]:
+        story.append(Spacer(1, 10))
+        story.append(para(sec["heading"], styles["Heading2"]))
+        story.append(para(f"[{sec['kind']}]", styles["Italic"]))
+        story.append(para(sec["text"], styles["BodyText"]))
+        if sec["references"]:
+            story.append(para("References:", styles["Heading3"]))
+            for ref in sec["references"]:
+                story.append(
+                    para(f"{ref['entity_type']} {ref['entity_id']} — {ref['label']}",
+                         styles["ListBullet"])
+                )
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=(595, 842)).build(story)  # A4 portrait, pt
+    return buf.getvalue()
+
+
+async def _get_published(engine: AsyncEngine, report_id: UUID) -> dict[str, Any]:
     """Published-only: drafts are unfinished analysis and must not leave the boundary."""
     report = await get(engine, report_id)  # TLP render filter (P6-03) applies here too
     if report["status"] != "published":
         raise ConflictError(f"Only published reports can be exported (status={report['status']}).")
+    return report
+
+
+async def export(engine: AsyncEngine, report_id: UUID, *, fmt: str) -> str:
+    report = await _get_published(engine, report_id)
     return render_markdown(report) if fmt == "md" else render_json(report)
+
+
+async def export_binary(engine: AsyncEngine, report_id: UUID, *, fmt: str) -> bytes:
+    """docx/pdf share the published-only gate and the TLP-filtered read path — no bypass."""
+    report = await _get_published(engine, report_id)
+    return render_docx(report) if fmt == "docx" else render_pdf(report)
