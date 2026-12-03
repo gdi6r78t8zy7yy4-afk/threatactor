@@ -192,8 +192,11 @@ describe("actor detail page", () => {
     renderApp(`/actors/${ACTOR.id}`);
 
     expect(await screen.findByText("Lucky Dragon")).toBeInTheDocument();
-    // Provenance: source name must be visible next to the alias (rule 4).
+    // Provenance: source name must be visible next to the alias (rule 4) — Overview tab.
     expect(await screen.findByText(/Vendor A Report/)).toBeInTheDocument();
+
+    // P5-06: assessments moved behind a tab in the actor workspace.
+    await u.click(await screen.findByRole("tab", { name: "Assessments" }));
 
     // Assessment lineage fields per acceptance criteria — scoped to the assessments section so
     // the shell header (user email) can't collide with the author line.
@@ -225,6 +228,7 @@ describe("actor detail page", () => {
       }),
     );
     renderApp(`/actors/${ACTOR.id}`);
+    await u.click(await screen.findByRole("tab", { name: "Assessments" }));
     await u.click(await screen.findByRole("button", { name: /new assessment/i }));
 
     await u.type(await screen.findByLabelText(/statement/i), "New judgement.");

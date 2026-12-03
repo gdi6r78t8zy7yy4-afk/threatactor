@@ -30,5 +30,11 @@ export const qk = {
     detail: (id: string) => ["actor", id] as const,
     assessments: (id: string, includeSuperseded: boolean) =>
       ["actor", id, "assessments", includeSuperseded] as const,
+    graph: (id: string, depth: number) => ["actor", id, "graph", depth] as const,
+    mappings: (id: string) => ["actor", id, "technique-mappings"] as const,
+  },
+  attribution: {
+    all: ["attribution-statements"] as const,
+    list: (actorId: string) => ["attribution-statements", actorId] as const,
   },
 } as const;
