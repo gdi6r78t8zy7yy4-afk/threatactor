@@ -14,9 +14,12 @@ from app.connectors.runs import collection_run
 
 
 async def run_connector(
-    engine: AsyncEngine, connector: BaseConnector, trigger: str = "scheduled"
+    engine: AsyncEngine,
+    connector: BaseConnector,
+    trigger: str = "scheduled",
+    run_id: str | None = None,
 ) -> int:
-    async with collection_run(engine, connector.name, trigger=trigger) as run:
+    async with collection_run(engine, connector.name, trigger=trigger, run_id=run_id) as run:
         count = await connector.collect()
         run.record(count)
         if getattr(connector, "skipped", 0):

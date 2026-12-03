@@ -9,7 +9,9 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import cast
 
+from arq.connections import ArqRedis
 from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -32,8 +34,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Clients are created lazily-connecting; actual reachability is probed by /readyz.
     engine = create_async_engine(settings.database_url, pool_pre_ping=True)
     redis_client: Redis = Redis.from_url(settings.redis_url, decode_responses=True)
+    # KI-016 (P8-07): arq client for enqueueing connector jobs; execution lives in the worker.
+    # Lazy like the other clients — connects on first command; /readyz probes reachability, and
+    # a redis outage surfaces as a clean 503 from trigger (which marks its queued row failed).
+    # from_url is inherited from redis-py and typed as Redis; it constructs cls — cast is honest.
+    queue: ArqRedis = cast("ArqRedis", ArqRedis.from_url(settings.redis_url))
     app.state.db_engine = engine
     app.state.redis = redis_client
+    app.state.queue = queue
 
     logger.info("app.startup", extra={"environment": settings.environment})
     try:
@@ -41,6 +49,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         await engine.dispose()
         await redis_client.aclose()
+        await queue.aclose()
         logger.info("app.shutdown")
 
 

@@ -10,6 +10,7 @@ connector lacking required config → 409 (never a silent no-op).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -52,8 +53,8 @@ async def _runs_clean(_runs_env: None, runs_db: str) -> AsyncIterator[None]:
 
     await _sql(
         runs_db,
-        "UPDATE collection_run SET status='failed', finished_at=now(),"
-        " error_summary='test cleanup' WHERE connector='fake'"
+        # collection_run has no child FKs — deleting fake rows keeps per-test row counts exact.
+        "DELETE FROM collection_run WHERE connector='fake'"
         # text cast: works before the 'queued' enum value exists (migration 0024) and after.
         " AND status::text IN ('queued','running')",
     )
@@ -282,6 +283,27 @@ async def test_duplicate_trigger_while_active_409(
     assert len(rows) == 1, f"duplicate trigger must not mint a second row: {rows}"
 
 
+async def test_concurrent_triggers_single_winner(
+    runs_db: str, app, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    """Race two triggers — advisory-lock dedup must yield exactly one 202 and one 409."""
+    _patch_registry(monkeypatch, lambda engine: FakeConnector(engine))
+    cookies, hdrs = await _login(app, "admin")
+
+    async def _fire(ac):  # type: ignore[no-untyped-def]
+        r = await ac.post("/api/v1/collection-runs/fake/trigger", cookies=cookies, headers=hdrs)
+        return r.status_code
+
+    async with _client(app) as ac:
+        codes = sorted(await asyncio.gather(_fire(ac), _fire(ac)))
+    assert codes == [202, 409], f"advisory-lock dedup lost the race: {codes}"
+    rows = await _sql(
+        runs_db, "SELECT status FROM collection_run WHERE connector='fake'"
+        " AND status::text IN ('queued','running')"
+    )
+    assert len(rows) == 1
+
+
 async def test_trigger_queue_failure_marks_row_failed(
     runs_db: str, app, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
 ) -> None:
@@ -342,14 +364,16 @@ async def _drain_with_real_worker(app, monkeypatch: pytest.MonkeyPatch) -> None:
     worker = Worker(
         functions=[run_collection],
         redis_settings=RedisSettings.from_dsn(_redis_url()),
+        handle_signals=False,
         max_jobs=10,
     )
-    await worker.start()
+    task = asyncio.create_task(worker.async_run())  # arq's sanctioned in-process entry point
     try:
-        await asyncio.sleep(0.5)  # let the job loop come up; jobs were enqueued pre-start
-        await _await_terminal(TEST_DB, "fake")
+        await _await_terminal(TEST_DB, "fake")  # close() waits for the running job to finish
     finally:
-        await worker.close(close_timeout=2.0)
+        await worker.close()  # signals the loop; async_run exits via CancelledError — expected
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 async def test_queued_run_executes_end_to_end_by_worker(

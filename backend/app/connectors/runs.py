@@ -32,17 +32,37 @@ class RunHandle:
 
 @asynccontextmanager
 async def collection_run(
-    engine: AsyncEngine, connector: str, trigger: str = "scheduled"
+    engine: AsyncEngine, connector: str, trigger: str = "scheduled", run_id: str | None = None
 ) -> AsyncIterator[RunHandle]:
-    async with engine.begin() as conn:
-        row = (
-            await conn.execute(
-                text("INSERT INTO collection_run (connector, status, trigger)"
-                     " VALUES (:c, 'running', :t) RETURNING id"),
-                {"c": connector, "t": trigger},
-            )
-        ).mappings().one()
-    handle = RunHandle(str(row["id"]))
+    """Open (or ADOPT) a run row and guarantee exactly one terminal state.
+
+    run_id=None → fresh 'running' insert (scheduled path). run_id given → adopt an existing
+    queued row (worker path, KI-016): the API already recorded intent; we flip it to running
+    and drive it to terminal. started_at stays at enqueue time — honest queue + exec latency.
+    """
+    if run_id is None:
+        async with engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text("INSERT INTO collection_run (connector, status, trigger)"
+                         " VALUES (:c, 'running', :t) RETURNING id"),
+                    {"c": connector, "t": trigger},
+                )
+            ).mappings().one()
+        handle = RunHandle(str(row["id"]))
+    else:
+        async with engine.begin() as conn:
+            adopted = (
+                await conn.execute(
+                    text("UPDATE collection_run SET status = 'running'"
+                         " WHERE id = CAST(:id AS uuid) AND status::text IN ('queued','running')"
+                         " RETURNING connector"),
+                    {"id": run_id},
+                )
+            ).mappings().first()
+        if adopted is None:
+            raise ValueError(f"run {run_id} is not adoptable (missing or already terminal)")
+        handle = RunHandle(run_id)
     try:
         yield handle
     except Exception as exc:

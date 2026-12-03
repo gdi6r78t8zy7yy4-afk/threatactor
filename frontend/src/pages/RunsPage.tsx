@@ -7,6 +7,7 @@ import { EmptyView, ErrorView, LoadingView } from "../components/StateViews";
 
 /** Status → shared severity tokens; legend-free because the word is always shown too. */
 const STATUS_CLASS: Record<string, string> = {
+  queued: "text-slate-400",
   running: "text-sky-400",
   success: "text-emerald-400",
   partial: "text-amber-400",

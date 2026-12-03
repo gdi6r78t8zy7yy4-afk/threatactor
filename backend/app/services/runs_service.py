@@ -1,10 +1,12 @@
-"""Ingestion health service (P3-07): run-log queries + admin-triggered executions.
+"""Ingestion health service (P3-07; queued execution P8-07/KI-016).
 
 `trigger` is the only sanctioned manual-execution path: it resolves the connector through the
-registry, executes via `run_connector` (the single runner entrypoint) with trigger='manual',
-and returns the terminal state of the resulting collection_run row. A connector exception has
-already been recorded as 'failed' by the run lifecycle — it is reported in the payload rather
-than propagated, because the request's job (execute + record) succeeded either way.
+registry, inserts a 'queued' collection_run row and enqueues `run_collection` on the arq queue.
+It NEVER collects inline — the worker adopts the queued row via the sanctioned runner. A
+partial unique index (migration 0025) guarantees at most one active run per connector; a
+duplicate trigger surfaces as 409 (advisory-lock serialised — partitioned tables forbid a
+global unique index on connector alone). If enqueueing fails the queued row is marked failed before
+the error propagates, so a dead redis can never wedge a connector with an orphaned queued row.
 """
 
 from __future__ import annotations
@@ -12,12 +14,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from arq.connections import ArqRedis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.connectors.registry import REGISTRY, ConnectorNotConfiguredError
-from app.connectors.runner import run_connector
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, NotFoundError, ServiceUnavailableError
 
 _LOG = logging.getLogger(__name__)
 
@@ -73,30 +75,51 @@ async def list_sources(engine: AsyncEngine, limit: int = 100) -> dict[str, Any]:
     return {"total": int(total), "items": [dict(r) for r in rows]}
 
 
-async def trigger(engine: AsyncEngine, name: str) -> dict[str, Any]:
+async def trigger(engine: AsyncEngine, queue: ArqRedis, name: str) -> dict[str, Any]:
+    """Enqueue one manual collection run; returns the QUEUED row (202 semantics)."""
     factory = REGISTRY.get(name)
     if factory is None:
         raise NotFoundError("Unknown connector.")
-    try:
-        connector = factory(engine)
+    try:  # cheap config probe — construction does no IO; worker builds its own instance
+        factory(engine)
     except ConnectorNotConfiguredError as exc:
         raise ConflictError(str(exc)) from exc
 
-    try:
-        await run_connector(engine, connector, trigger="manual")
-    except Exception as exc:  # noqa: BLE001 — already recorded as failed by the run lifecycle;
-        _LOG.warning("connector.trigger.failed", extra={"connector": name, "error": str(exc)})
-
     async with engine.begin() as conn:
-        row = (
+        # collection_run is range-partitioned on started_at, so PG forbids a global unique
+        # index on (connector) — dedup instead via transaction-scoped advisory lock keyed on
+        # the connector name: concurrent triggers serialise, the second one sees the committed
+        # queued row and gets 409. hashtext collisions only cost a spurious lock wait.
+        await conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:c))"), {"c": name})
+        active = (
             await conn.execute(
-                text(
-                    "SELECT id AS run_id, connector, status, records_ingested, error_summary"
-                    " FROM collection_run WHERE connector = :c ORDER BY started_at DESC LIMIT 1"
-                ),
+                text("SELECT id FROM collection_run WHERE connector = :c"
+                     " AND status IN ('queued','running') LIMIT 1"),
                 {"c": name},
             )
-        ).mappings().first()
-    if row is None:  # pragma: no cover — runner always writes a row before work starts
-        raise ConflictError("Connector run was not recorded.")
+        ).first()
+        if active is not None:
+            raise ConflictError(f"A run for '{name}' is already queued or running.")
+        row = (
+            await conn.execute(
+                text("INSERT INTO collection_run (connector, status, trigger)"
+                     " VALUES (:c, 'queued', 'manual')"
+                     " RETURNING id AS run_id, connector, status, records_ingested,"
+                     " error_summary"),
+                {"c": name},
+            )
+        ).mappings().one()
+
+    try:
+        await queue.enqueue_job("run_collection", name)
+    except Exception as exc:  # noqa: BLE001 — any redis failure must not orphan the queued row
+        _LOG.error("connector.trigger.enqueue_failed", extra={"connector": name, "error": str(exc)})
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE collection_run SET status = 'failed', finished_at = now(),"
+                     " error_summary = :e WHERE id = :id AND status::text = 'queued'"),
+                {"e": f"Enqueue failed: {type(exc).__name__}: {exc}"[:2000], "id": row["run_id"]},
+            )
+        raise ServiceUnavailableError("Collection could not be queued. Try again shortly.") from exc
+
     return dict(row)

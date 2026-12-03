@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from arq.connections import ArqRedis
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.api.deps import get_engine, require_csrf, require_roles
+from app.api.deps import get_engine, get_queue, require_csrf, require_roles
 from app.connectors.registry import available_names
 from app.schemas.runs import RunPage, SourcePage, TriggerResult
 from app.services import auth_service, runs_service
@@ -37,15 +38,17 @@ async def list_runs(
     return RunPage.model_validate({**page, "connectors": available_names()})
 
 
-@router.post("/{name}/trigger", response_model=TriggerResult)
+@router.post("/{name}/trigger", response_model=TriggerResult, status_code=status.HTTP_202_ACCEPTED)
 async def trigger_run(
     name: str,
     request: Request,
     principal: dict[str, Any] = Depends(require_roles(*_ADMINS)),
     _csrf: None = Depends(require_csrf),
     engine: AsyncEngine = Depends(get_engine),
+    queue: ArqRedis = Depends(get_queue),
 ) -> TriggerResult:
-    row = await runs_service.trigger(engine, name)
+    """202 + queued row (KI-016): collection happens on the worker, never in-request."""
+    row = await runs_service.trigger(engine, queue, name)
     await auth_service.audit(
         engine, "connector.trigger", actor_user_id=principal["user_id"],
         target_type="collection_run", target_id=str(row["run_id"]),

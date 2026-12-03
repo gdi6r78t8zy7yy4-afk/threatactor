@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from arq.connections import ArqRedis
 from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -29,6 +30,11 @@ def get_engine(request: Request) -> AsyncEngine:
 
 def get_redis(request: Request) -> Redis:
     return request.app.state.redis  # type: ignore[no-any-return]
+
+
+def get_queue(request: Request) -> ArqRedis:
+    """arq enqueue client (KI-016). Execution is the worker's job — never inline."""
+    return request.app.state.queue  # type: ignore[no-any-return]
 
 
 def get_settings_dep() -> Settings:
