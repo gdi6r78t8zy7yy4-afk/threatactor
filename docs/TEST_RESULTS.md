@@ -99,6 +99,8 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P7-05 KI-008 assertion teeth | mutation check — revoke audit write removed → test fails; restored → passes | failed then passed as expected |
 | 2026-12-03 | P8-01 partition maintenance (integration tier) | `pytest tests/test_partition_maintenance.py -q` | red 5 failed → green 5 passed; live dev-DB probe: row dated 2031-06 routed to audit_log_2031_06 not DEFAULT |
 | 2026-12-03 | P8-01 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 665 passed; RUFF/MYPY/BANDIT:0 echoed |
+| 2026-12-03 | P8-02 users.updated_at trigger (integration tier) | `pytest tests/test_user_updated_at.py -q` | red 3 failed/1 vacuous-pass → green 4 passed; live dev-DB: no-op UPDATE on demo-admin bumped updated_at to now |
+| 2026-12-03 | P8-02 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 669 passed; RUFF/MYPY/BANDIT:0 echoed |
 
 ## History
 - 2026-12-01 File created.

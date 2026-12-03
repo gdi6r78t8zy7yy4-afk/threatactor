@@ -53,10 +53,14 @@ progress note in HANDOVER). Live proof on dev DB: probe row dated 2031-06 routed
 `audit_log_2031_06`, not the default partition.
 
 
-## KI-006 — users.updated_at not auto-maintained (Minor, Accepted 2026-12-03)
+## KI-006 — users.updated_at not auto-maintained (Closed 2026-12-03)
 
-P7-05 ACCEPTED: users row updates are rare admin actions; a trigger migration for cosmetic freshness is not worth schema churn. Revisit if audit-grade user-change tracking is ever required (audit_log already covers actor-side changes).
-No DB trigger; application layer must set it on update (Phase 2 service discipline).
+CLOSED P8-02. Verification found the reality was worse than described: no app code ever issued
+UPDATE users at all, so updated_at was frozen at insert time for every row. Fix: migration 0023 —
+generic `set_row_updated_at()` plpgsql function (bumps only when NEW.updated_at IS NOT DISTINCT
+FROM OLD, i.e. the statement didn't set it itself → explicit backfill values stay authoritative)
++ BEFORE UPDATE trigger on users. Zero app-code change; function is reusable for future tables.
+
 
 ## KI-007 — refresh rate limiter keyed on socket IP (Minor, Accepted 2026-12-03)
 
