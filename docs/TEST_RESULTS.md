@@ -90,6 +90,9 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P7-03 backup drill tests (integration tier) | `pytest tests/test_backup_drill.py -q` | red 3 failed (no script) → green 3 passed — full drill, DELETE tamper, silent-UPDATE tamper all detected |
 | 2026-12-03 | P7-03 live dev-DB drill | `DROP_AFTER=1 bash scripts/backup-drill.sh threatactors` | exit 0 — CHECKSUMS MATCH (31 tables, 45 rows); output recorded in docs/RUNBOOK.md |
 | 2026-12-03 | P7-03 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 650 passed; RUFF/MYPY/BANDIT:0 echoed |
+| 2026-12-03 | P7-04 demo seeder tests (integration tier) | `pytest tests/test_seed_demo.py -q` | red 3 failed → green 5 passed (populate, idempotent, refuse-production, EmailStr pin, Dockerfile contract) |
+| 2026-12-03 | P7-04 clean-clone deploy verification | `bash scripts/clean-clone-test.sh` | exit 0 — fresh clone → compose up → migrate → seed → healthz/readyz 200 → demo login OK → actors total=4; verbatim output in docs/RUNBOOK.md |
+| 2026-12-03 | P7-04 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 655 passed; RUFF/MYPY/BANDIT:0 echoed |
 
 ## History
 - 2026-12-01 File created.
