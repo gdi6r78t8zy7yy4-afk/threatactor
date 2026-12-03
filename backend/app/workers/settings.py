@@ -21,10 +21,11 @@ async def noop_ping(ctx: ArqRedis) -> str:
 
 settings = get_settings()
 
-# arq logs under its own `arq.*` logger tree — a root handler makes the startup line listing
-# registered functions visible in container logs. The app tree keeps the JSON formatter and
-# does not propagate to avoid duplicate records.
-logging.basicConfig(level=settings.log_level)
+# arq installs its own stdout handler for the `arq.*` tree (the "12:00:00: Starting worker…"
+# lines). KI-002: a root handler from logging.basicConfig made every one of those lines print
+# TWICE. Block propagation instead — startup visibility comes from arq's own formatter; the
+# app tree keeps the JSON formatter and does not propagate either.
+logging.getLogger("arq").propagate = False
 configure_logging(settings.log_level)
 logging.getLogger("app").propagate = False
 

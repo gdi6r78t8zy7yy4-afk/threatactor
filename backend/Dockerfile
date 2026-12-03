@@ -30,6 +30,9 @@ COPY app ./app
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations
 COPY scripts ./scripts
+# KI-001: uvicorn's own loggers (incl. ASGI tracebacks) must use the JSON formatter —
+# pinned by tests/test_logging.py::test_api_image_ships_and_uses_uvicorn_log_config.
+COPY uvicorn_log_config.json ./uvicorn_log_config.json
 
 # Non-root runtime user (least privilege; nothing in the container needs to write).
 RUN groupadd --gid 10001 cti && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin cti
@@ -38,4 +41,4 @@ USER 10001:10001
 EXPOSE 8000
 
 # API default; the worker service overrides with `arq app.workers.settings.WorkerSettings`.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--log-config", "uvicorn_log_config.json"]
