@@ -80,7 +80,7 @@ echo "healthz + readyz: 200"
 step "login probe (demo-analyst) + actors list non-empty"
 JAR="$WORK/cookies.txt"
 curl -fsS -c "$JAR" -H 'Content-Type: application/json' \
-  -d '{"email":"demo-analyst@threatactors.local","password":"Demo-Only-Pw1!"}' \
+  -d '{"email":"demo-analyst@acme.example","password":"Demo-Only-Pw1!"}' \
   "http://127.0.0.1:$API_PORT/api/v1/auth/login" >/dev/null || die "demo login failed"
 TOTAL=$(curl -fsS -b "$JAR" "http://127.0.0.1:$API_PORT/api/v1/actors?limit=5" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["total"])')

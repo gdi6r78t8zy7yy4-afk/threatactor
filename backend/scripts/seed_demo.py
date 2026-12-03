@@ -28,9 +28,9 @@ from app.services.auth_service import create_user  # noqa: E402
 DEMO_PASSWORD = "Demo-Only-Pw1!"  # public, documented in docs/RUNBOOK.md — demo DBs only
 
 USERS: list[tuple[str, str, str]] = [
-    ("demo-admin@threatactors.local", "admin", "GREEN"),
-    ("demo-analyst@threatactors.local", "analyst", "AMBER"),
-    ("demo-reader@threatactors.local", "reader", "CLEAR"),
+    ("demo-admin@acme.example", "admin", "GREEN"),
+    ("demo-analyst@acme.example", "analyst", "AMBER"),
+    ("demo-reader@acme.example", "reader", "CLEAR"),
 ]
 
 # name -> (description, aliases, targets[(kind,value)], capabilities)
@@ -135,7 +135,7 @@ async def seed(database_url: str) -> None:
                     )
 
             campaigns: dict[str, str] = {}
-            analyst_id = users["demo-analyst@threatactors.local"]
+            analyst_id = users["demo-analyst@acme.example"]
             for name, desc, _ in CAMPAIGNS:
                 row = (await conn.execute(
                     text("SELECT id FROM campaign WHERE lower(name) = lower(:n)"),
@@ -199,7 +199,7 @@ def main() -> int:
     asyncio.run(seed(url))
     print(f"seed_demo: demo content ensured ({len(USERS)} users, {len(ACTORS)} actors,"
           f" {len(CAMPAIGNS)} campaigns, {len(RELATIONSHIPS)} relationships)")
-    print(f"seed_demo: DEMO credentials only — e.g. demo-analyst@threatactors.local /"
+    print(f"seed_demo: DEMO credentials only — e.g. demo-analyst@acme.example /"
           f" {DEMO_PASSWORD} (never use outside a demo DB)")
     return 0
 

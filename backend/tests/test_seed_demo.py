@@ -93,6 +93,24 @@ def test_seeder_refuses_production_environment(seed_db: str) -> None:
     assert _counts(seed_db) == before
 
 
+def test_demo_emails_pass_api_validation() -> None:
+    """Seeder-created users must be loginable through the API boundary.
+
+    LoginRequest validates EmailStr, which rejects special-use TLDs (.local/.test):
+    a seeder writing such emails produces a system that looks seeded but cannot be
+    logged into — exactly what the clean-clone probe caught on first run.
+    """
+    import sys
+
+    sys.path.insert(0, str(BACKEND_ROOT / "scripts"))
+    from pydantic import EmailStr, TypeAdapter
+    from seed_demo import USERS
+
+    ta = TypeAdapter(EmailStr)
+    for email, _, _ in USERS:  # noqa: F402
+        ta.validate_python(email)
+
+
 def test_dockerfile_ships_migration_and_script_assets() -> None:
     """Pinned contract: the image must contain alembic.ini, migrations/ and scripts/.
 
