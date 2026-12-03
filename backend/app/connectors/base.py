@@ -2,11 +2,15 @@
 
 SSRF posture per ARCHITECTURE §3 [R6-QA4]: http(s) only; literal IPs and DNS-resolved
 addresses are refused when private/loopback/link-local/metadata/CGNAT/reserved; every redirect
-hop is revalidated before the next request (DNS-rebinding defence). Resource caps — timeout
-(≤30s), response size, bounded 429/5xx backoff — live on the ABC so no connector can opt out.
+hop is revalidated before the next request (DNS-rebinding defence). Since P8-03 (KI-019) the
+decisive check happens at TCP-connect time inside SSRFSafeAsyncTransport: it resolves the host
+itself, vetoes ALL returned addresses, then pins the connection to a validated IP (Host header
+and sni_hostname preserved so virtual hosting and TLS verification stay correct). safe_http_url
+remains as first-line fast-fail. Resource caps — timeout (≤30s), response size, bounded
+429/5xx backoff — live on the ABC so no connector can opt out.
 
 Concrete connectors implement `collect()` and use `fetch()`; they must not open their own
-clients.
+clients. The transport assumes GET requests without bodies (all ingestion is GET).
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
@@ -39,7 +44,9 @@ __all__ = [
     "ConnectorUnavailableError",
     "ResponseTooLargeError",
     "SsrfError",
+    "SSRFSafeAsyncTransport",
     "safe_http_url",
+    "ssrf_safe_transport",
 ]
 
 
@@ -103,6 +110,87 @@ def safe_http_url(url: str) -> str:
     return url
 
 
+async def _system_resolver(host: str, port: int) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(
+        host, port, proto=socket.IPPROTO_TCP, type=socket.SOCK_STREAM
+    )
+    return [str(info[4][0]) for info in infos]
+
+
+Resolver = Callable[[str, int], Awaitable[list[str]]]
+
+
+class SSRFSafeAsyncTransport(httpx.AsyncBaseTransport):
+    """Resolve → veto ALL addresses → pin the TCP connection to a validated IP (KI-019).
+
+    The resolution inside httpcore happens AFTER any URL-level check, which is exactly the
+    DNS-rebinding window. Doing it here means the address we vetted IS the address connected
+    to. Any forbidden answer fails closed — mixed public/private A records are refused rather
+    than quietly picking the safe one (a resolver that lies once can lie again).
+    """
+
+    def __init__(
+        self,
+        inner: httpx.AsyncBaseTransport | None = None,
+        resolver: Resolver | None = None,
+    ) -> None:
+        self._inner = inner or httpx.AsyncHTTPTransport()
+        self._resolver = resolver or _system_resolver
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = (request.url.host or "").strip("[]")
+        if not host:
+            raise SsrfError("transport got a request with no host component")
+        scheme = request.url.scheme
+        if scheme not in _SAFE_SCHEMES:  # pragma: no cover - fetch() gates this first
+            raise SsrfError(f"scheme {scheme!r} is not allowed")
+        port = request.url.port or (443 if scheme == "https" else 80)
+
+        try:
+            literal = ipaddress.ip_address(host)
+        except ValueError:
+            addresses = await self._resolver(host, port)
+            if not addresses:
+                raise SsrfError(f"cannot resolve host {host!r}") from None
+        else:
+            addresses = [str(literal)]
+
+        for raw in addresses:
+            try:
+                ip = ipaddress.ip_address(raw)
+            except ValueError as exc:  # unparseable resolver answer is unsafe, not a bug to risk
+                raise SsrfError(f"resolver returned unparseable address {raw!r}") from exc
+            if _ip_forbidden(ip):
+                raise SsrfError(
+                    f"connect-time veto: {raw} (host {host!r}) is not publicly routable"
+                )
+
+        pinned = addresses[0]
+        url_host = f"[{pinned}]" if ":" in pinned else pinned
+        new_url = request.url.copy_with(host=url_host)
+        extensions = dict(request.extensions)
+        if scheme == "https":
+            # Keep SNI + certificate verification on the ORIGINAL hostname while dialing the IP.
+            extensions["sni_hostname"] = host
+        new_request = httpx.Request(
+            method=request.method,
+            url=new_url,
+            headers=dict(request.headers),
+            extensions=extensions,
+        )
+        original_authority = request.headers.get("host") or host
+        new_request.headers["host"] = original_authority
+        return await self._inner.handle_async_request(new_request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def ssrf_safe_transport() -> SSRFSafeAsyncTransport:
+    """Production seam — module-level so tests can substitute inner/resolver."""
+    return SSRFSafeAsyncTransport()
+
+
 class BaseConnector:
     name: str = "abstract"
 
@@ -160,6 +248,9 @@ class BaseConnector:
         }
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
+        else:
+            # P8-03 (KI-019): production path always dials through the connect-time SSRF gate.
+            client_kwargs["transport"] = ssrf_safe_transport()
         async with httpx.AsyncClient(**client_kwargs) as client:  # type: ignore[arg-type]  # noqa: SIM117
             async with client.stream("GET", url) as resp:
                 if resp.status_code in _REDIRECT_STATUSES:
