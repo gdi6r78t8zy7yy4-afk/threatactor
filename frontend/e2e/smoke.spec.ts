@@ -38,9 +38,10 @@ test("admin login lands in shell, sees admin action, signs out cleanly", async (
   await link.click();
   await expect(page.getByText(/no api tokens yet|list-probe/i)).toBeVisible();
 
-  // Session summary reflects the real principal ("admin" alone would substring-match the email).
+  // Lands back on the dashboard grid — P5-05 replaced the old session-summary card, so
+  // "principal visible" is proven by the nav email above plus the board rendering here.
   await page.goto("/");
-  await expect(page.getByRole("main").getByText("admin", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^dashboard$/i })).toBeVisible();
 
   await page.getByRole("button", { name: /sign out/i }).click();
   await expect(page.getByRole("heading", { name: /sign in/i })).toBeVisible();
