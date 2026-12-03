@@ -196,4 +196,4 @@ def test_compose_backups_profile_service() -> None:
     assert any("scheduled-backup.sh" in str(v) for v in svc["volumes"]) or "scheduled-backup.sh" in str(
         svc.get("command", "")
     )
-    assert doc["volumes"].get("backup-dumps") is not None or doc["volumes"].get("backup-dumps") == {}
+    assert "backup-dumps" in doc["volumes"], "dumps must survive container recreation"

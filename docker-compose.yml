@@ -103,6 +103,30 @@ services:
       retries: 6
       start_period: 10s
 
+  # KI-020: automated dump capture — opt-in via `docker compose --profile backups up -d`.
+  # Same pinned postgres image as the server (pg_dump version match); dumps land in the
+  # backup-dumps volume. Capture only: restore drills stay on-demand (backup-drill.sh).
+  backups:
+    profiles: ["backups"]
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:?set POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-threatactors}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_KEEP_COUNT: ${BACKUP_KEEP_COUNT:-14}
+    volumes:
+      - backup-dumps:/dumps
+      - ./scripts:/ops:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "/ops/scheduled-backup.sh"]
+
 volumes:
   pg-data:
   redis-data:
+  backup-dumps:
