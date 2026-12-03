@@ -62,7 +62,7 @@ Acceptance: end-to-end actor analysis possible · every relationship inspectable
 queue works incl. suppression persistence across runs · negative tests prove no auto-attribution/auto-merge · attribution
 only via AttributionStatement with hypotheses + alternatives.
 
-## Phase 5 — Visualisation · IN PROGRESS — backend DONE (P5-01..P5-04, 2026-12-02), frontend blocked (KI-017)
+## Phase 5 — Visualisation · DONE (2026-12-03) — P5-01..P5-07 complete; KI-017 egress outage resolved; dashboard grid, actor workspace canvas, matrix/timeline/targeting/vuln UIs
 
 Dashboard (react-grid-layout, versioned server-side widget schemas), actor detail workspace tabs, React Flow graph
 with **truncation contract** (`truncated`/`degree_total`, "showing N of M", expand affordance; depth default 2/max 4,
@@ -77,7 +77,7 @@ fact/claim/assessment/hypothesis labelling, confidence statements, **TLP export-
 level X provably excludes higher markings — dedicated test suite).
 Acceptance: reports complete & readable; exports opened and verified; boundary tests green.
 
-## Phase 7 — Hardening
+## Phase 7 — Hardening · DONE (2026-12-03) — P7-01..P7-05 complete; authz matrix audit + SSRF/injection/XSS probes, perf indexes (docs/PERFORMANCE.md), restore drill recorded, clean-clone deploy verified, RUNBOOK final state, all KIs dispositioned
 
 Security review incl. authz matrix audit + SSRF/injection/XSS probes, perf tuning/indexes, backup/restore drill,
 monitoring polish, runbooks, final acceptance suite. Revisit MapLibre decision here if geo fidelity warrants.
@@ -86,3 +86,7 @@ Acceptance: no open Criticals · clean-clone deploy documented · restore drill 
 ## Standing policies
 
 TDD per ADR-005 · PM gate on every task · one LLM session at a time + 15-min autonomous backoff (ADR-008) · honest status in TASKS.md.
+
+---
+
+**Project status: COMPLETE (2026-12-03).** Phases 0–7 delivered; `make ci` green (unit 90 / integration 570 / authz 319 / vitest 80 / coverage gate), e2e smoke 4/4 vs live stack, clean-clone deploy PASS recorded. Residual open items are Minor and documented in KNOWN_ISSUES/RUNBOOK; priority follow-ups for any future work are listed in HANDOVER.

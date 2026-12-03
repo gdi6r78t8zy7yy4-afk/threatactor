@@ -1,4 +1,4 @@
-# Handover — Phases 5 and 6 complete; Phase 7 hardening next (2026-12-03)
+# Handover — PROJECT COMPLETE: Phases 0–7 delivered (2026-12-03)
 
 Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 `docs/TEST_RESULTS.md`. All reviews/acceptances are self-reviewed per ADR-013.
@@ -14,6 +14,7 @@ Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 | 4 — Analytical engine | DONE — technique mappings, campaigns, relationship core + registry, correlation scan, diamond/killchain, attribution statements, weight-set scoring (KI-014 closed) |
 | 5 — Visualisation | DONE — backend (graph/matrix/analytics feeds, widget registry + layout persistence) + frontend (P5-05 dashboard grid, P5-06 actor workspace w/ xyflow canvas, P5-07 matrix/timeline/targeting/vuln UIs). KI-017 egress outage resolved |
 | 6 — Reporting | DONE — report domain/lifecycle w/ publish freeze, reference integrity, TLP export boundary (ADR-024 suite), md/json/docx/pdf export on shared block model (ADR-025), reports list + builder UI |
+| 7 — Hardening | DONE — authz matrix audit + security probes (P7-01), perf indexes + docs/PERFORMANCE.md (P7-02), restore drill w/ checksum verification (P7-03), clean-clone deploy verification + demo seeder + image migration-asset fix (P7-04), final acceptance + KI triage + backup sidecar (P7-05) |
 
 ## Phase 5 backend close-out (P5-01..P5-04)
 
@@ -108,3 +109,46 @@ Health at that checkpoint: backend 606 passed / 3 skipped; authz manifest 76 rou
 passed; ruff/mypy (exit-code verified)/bandit clean; coverage gate PASS (services 91.71%). Frontend
 46 vitest passed, tsc clean, logic coverage 96.51%. KI-018 recorded honestly: earlier "mypy clean"
 claims under-read truncated gate output — fixed and hardened.
+
+
+## Phase 7 close-out & operating guide (2026-12-03)
+
+### What P7 actually changed under the hood — honest accounting
+
+The final phase's value was mostly in what full-system verification *caught*, not new features:
+
+- **`make migrate` had never worked** (P1→P4 defect): image lacked `alembic.ini`/`migrations/`; host-side habits masked it and the live dev DB sat at revision 0002 while scratch-DB test suites stayed green. Fixed + contract-pinned; clean-clone run is now the guard against this class of "works on my machine" drift.
+- **First-ever full `make ci`** exposed frontend tsc errors hidden by incremental buildinfo (9 sites) — including react-grid-layout v2 silently ignoring top-level `cols/rowHeight`, i.e. dashboard row height 48 had never applied at runtime; test-stack redis missing `--databases 32`; backup-drill tests hardcoded to the dev stack.
+- **e2e smoke** carried a stale P1-06 assertion for an element removed by the P5-05 redesign — suites must be re-run against live stacks between phases, not just unit-refreshed.
+
+### Operating quickstart (details in docs/RUNBOOK.md)
+
+```bash
+cp .env.example .env && make api worker   # stack; then:
+make migrate && make seed-demo            # fresh DB needs both before login works
+# demo logins: demo-{admin,analyst,reader}@acme.example / Demo-Only-Pw1! (never in production)
+docker compose --profile backups up -d    # automated dump capture (see RPO caveats)
+```
+
+Verification entry points: `make ci` (all gates), `npm --prefix frontend run test:e2e` (live smoke),
+`scripts/clean-clone-test.sh` (deploy-from-zero), `scripts/backup-drill.sh <db>` (restore integrity).
+
+### Residual open items (all Minor, all documented)
+
+| item | state | revisit trigger |
+|---|---|---|
+| KI-005 audit partitions end 2027-12 | Open — RUNBOOK has extension procedure | schedule before mid-2027 |
+| KI-020 residual: no drill automation, no dump-failure alerting, dumps are same-host only | Open (capture automated; Major→Minor) | any production go-live |
+
+Everything else is closed or explicitly accepted with rationale in KNOWN_ISSUES.md.
+
+### Priority follow-ups if work resumes
+
+1. **Queue connector execution** (KI-016): all collection still runs inline in the request and the arq worker carries only `noop_ping` — the registry/runner boundary makes this a transport swap, not a redesign. This is the single largest architectural debt.
+2. Backup pipeline completion: drill automation + alerting + off-host copy (KI-020 residual).
+3. SSRF connect-time IP pinning in `safe_http_url` (KI-019 hardening) before any multi-tenant or proxied deployment — which also requires fixing the socket-IP rate-limiter keying (KI-007).
+4. Revisit MapLibre decision for geo fidelity if targeting analysis deepens (deferred from Phase 5).
+
+### Standing caveats for future maintainers
+
+All phase reviews/acceptances were **self-reviewed** per ADR-013 (no independent QA in this session) — treat "DONE" as "implemented + verified by the same agent", and re-verify anything load-bearing before trusting it operationally. Analytical integrity rules (AGENTS.md §5) apply to any new features: provenance, TLP preservation, no auto-attribution from shared infra alone.

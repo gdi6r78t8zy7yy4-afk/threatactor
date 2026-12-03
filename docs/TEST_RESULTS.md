@@ -93,6 +93,10 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P7-04 demo seeder tests (integration tier) | `pytest tests/test_seed_demo.py -q` | red 3 failed → green 5 passed (populate, idempotent, refuse-production, EmailStr pin, Dockerfile contract) |
 | 2026-12-03 | P7-04 clean-clone deploy verification | `bash scripts/clean-clone-test.sh` | exit 0 — fresh clone → compose up → migrate → seed → healthz/readyz 200 → demo login OK → actors total=4; verbatim output in docs/RUNBOOK.md |
 | 2026-12-03 | P7-04 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 655 passed; RUFF/MYPY/BANDIT:0 echoed |
+| 2026-12-03 | P7-05 full gate chain (final) | `make ci` ×2, exit codes echoed | CI:0 — unit 90, alembic-fresh 11, integration 570, authz 319, vitest 80, coverage gate PASS |
+| 2026-12-03 | P7-05 Playwright smoke vs live seeded stack | `npm run test:e2e` ×2 (pre/post logging changes) | E2E:0 — 4 passed; stale session-summary assertion replaced with current-shell check |
+| 2026-12-03 | P7-05 KI-fix tests (logging + backup sidecar contracts) | `pytest tests/test_logging.py tests/test_backup_drill.py -q` | red 6f66c0f/d2217c3 → green; live verification: worker single-emission, uvicorn JSON logs, first sidecar dump valid |
+| 2026-12-03 | P7-05 KI-008 assertion teeth | mutation check — revoke audit write removed → test fails; restored → passes | failed then passed as expected |
 
 ## History
 - 2026-12-01 File created.
