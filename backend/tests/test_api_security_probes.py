@@ -153,7 +153,8 @@ async def test_baseline_security_headers_on_success_and_error(app) -> None:  # t
     async with _client(app) as ac:
         for url in ("/api/v1/healthz", "/api/v1/actors/nonexistent-path"):
             r = await ac.get(url)
-            assert r.status_code in (200, 404, 422)
+            # Any status the boundary legitimately returns — auth-rejected included — carries them.
+            assert r.status_code < 500
             h = {k.lower(): v for k, v in r.headers.items()}
             assert h.get("x-content-type-options") == "nosniff", url
             assert h.get("x-frame-options") == "DENY", url

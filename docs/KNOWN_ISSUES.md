@@ -120,6 +120,15 @@ dependencies (react-grid-layout, @xyflow/react, echarts). Backend work is unaffe
 full Phase 5 backend (P5-01..P5-04) shipped during the outage. No workaround attempted:
 pushing or installing through untrusted relays would violate provenance/security rules.
 
+## KI-019 — SSRF cap resolves DNS at validation; connect-time re-resolution leaves a rebinding window (Minor, Open)
+`safe_http_url` resolves the target hostname and vetoes private/link-local/metadata addresses
+before the request is issued, and every redirect hop is revalidated. But httpx performs its own
+DNS resolution when connecting: a hostile DNS operator could answer validation with a public IP
+and connect-time with 169.254.169.254 (classic rebinding). Closing it properly means pinning the
+socket to the validated address (custom resolver or connect-by-IP with Host header) — a real but
+contained risk: connector base URLs are admin-configured, not analyst-supplied per request.
+Found during P7-01 probe audit; probes in tests/test_ssrf_probes.py pin everything that IS covered.
+
 ## KI-018 — Gate runs captured tail output without exit codes; 6 pre-existing mypy errors slipped through (Resolved, P6-03)
 Since at least P5-02 (f6bf5b5), `app/services/graph_service.py` carried 6 mypy arg-type/comparison
 errors from a wrong local annotation (`neighbours()` annotated `list[tuple[str, Any]]`, actually

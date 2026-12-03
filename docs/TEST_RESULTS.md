@@ -81,6 +81,9 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P5-05..07 quality gates | `ruff check app tests scripts`; `mypy app`; `bandit -q -r app` (exit codes echoed per KI-018) | RUFF:0 (after E501 fix in-cycle); MYPY:0 (81 files); BANDIT:0; coverage gate PASS overall 93.88 / services 91.61 / connectors 94.25 |
 | 2026-12-03 | P6-05 docx/pdf export (API + service tier) | `pytest tests/test_reports.py -q` | red 3 failed → green 12 passed; docx parsed back via python-docx, pdf magic+media type, draft loop covers md/json/docx/pdf — commits 4ef1bcc/db749d2 |
 | 2026-12-03 | P6-05 quality gates + regression | `pytest -q`; `ruff check app tests scripts`; `mypy app`; `bandit -q -r app` (exit codes echoed per KI-018) | 624 passed; RUFF:0 MYPY:0 BANDIT:0; coverage gate PASS overall 93.89 / services 91.73 |
+| 2026-12-03 | P7-01 SSRF probe matrix (unit tier) | `pytest tests/test_ssrf_probes.py -q` | red 1 failed (userinfo probe design flaw — ambient DNS dependence, redesigned) → green 16 passed |
+| 2026-12-03 | P7-01 API security probes + headers middleware | `pytest tests/test_api_security_probes.py -q` | red 4 failed (1 genuine: missing headers; 3 harness bugs of my own making) → green 5 passed — commit 58915bf |
+| 2026-12-03 | P7-01 full regression + gates | `pytest -q`; ruff/mypy/bandit (exit codes echoed); vitest+tsc; coverage gate | backend 645 passed; RUFF/MYPY/BANDIT:0; frontend 80 passed, tsc clean; gate PASS overall 93.96 / connectors 94.57 |
 
 ## History
 - 2026-12-01 File created.

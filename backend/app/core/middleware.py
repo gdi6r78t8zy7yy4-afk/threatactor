@@ -36,3 +36,25 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 
         response.headers[REQUEST_ID_HEADER] = request_id
         return response
+
+
+#: Baseline browser-safety headers. The API only ever returns JSON, so these are cheap
+#: defence-in-depth: no MIME sniffing, no framing of any response (success or error), and
+#: internal URLs never leak via Referer to third parties. Registered outermost so even
+#: CORS preflight responses carry them. (A raw unhandled-exception 500 from Starlette's
+#: own ServerErrorMiddleware bypasses user middleware entirely — KI-001 territory.)
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        response = await call_next(request)
+        for name, value in _SECURITY_HEADERS.items():
+            response.headers[name] = value  # last writer wins — the boundary always decides
+        return response

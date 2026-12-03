@@ -19,7 +19,7 @@ from app.api.v1 import api_router
 from app.core.config import Settings, get_settings
 from app.core.error_handlers import register_error_handlers
 from app.core.logging_config import configure_logging
-from app.core.middleware import RequestIDMiddleware
+from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
 
 logger = logging.getLogger("app.lifecycle")
 
@@ -69,6 +69,9 @@ def create_app() -> FastAPI:
             allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
         )
+
+    # Added last ⇒ outermost: security headers wrap every response, preflight included.
+    app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(api_router, prefix="/api/v1")
     return app
