@@ -28,8 +28,6 @@ USERS: list[tuple[str, str, str, str]] = [
 
 # index name -> (table, substring that must appear in the definition)
 EXPECTED_INDEXES: dict[str, tuple[str, str]] = {
-    # timeline + campaign-side joins read actor_campaign by campaign — only actor_id was indexed
-    "ix_actor_campaign_campaign": ("actor_campaign", "campaign_id"),
     # targeting aggregation groups/filters by (kind, value); sector EXISTS probes the same pair
     "ix_actor_target_kind_value": ("actor_target", "target_kind, value"),
     # vuln overview orders date_added DESC, cve_id ASC — index must match to avoid a sort

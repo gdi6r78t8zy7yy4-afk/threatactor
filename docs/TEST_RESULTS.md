@@ -84,6 +84,9 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P7-01 SSRF probe matrix (unit tier) | `pytest tests/test_ssrf_probes.py -q` | red 1 failed (userinfo probe design flaw — ambient DNS dependence, redesigned) → green 16 passed |
 | 2026-12-03 | P7-01 API security probes + headers middleware | `pytest tests/test_api_security_probes.py -q` | red 4 failed (1 genuine: missing headers; 3 harness bugs of my own making) → green 5 passed — commit 58915bf |
 | 2026-12-03 | P7-01 full regression + gates | `pytest -q`; ruff/mypy/bandit (exit codes echoed); vitest+tsc; coverage gate | backend 645 passed; RUFF/MYPY/BANDIT:0; frontend 80 passed, tsc clean; gate PASS overall 93.96 / connectors 94.57 |
+| 2026-12-03 | P7-02 perf index tests (integration tier) | `pytest tests/test_perf_indexes.py -q` | red 1 failed (indexes absent) → green 2 passed; migration reversibility upgrade/downgrade/re-upgrade exit codes 0/0/0 |
+| 2026-12-03 | P7-02 before/after EXPLAIN harness | `.venv/bin/python scripts/perf_explain.py` | vuln_overview −89% (index scan), targeting sector filter −20%; control +9% = noise floor; all numbers transcribed to docs/PERFORMANCE.md |
+| 2026-12-03 | P7-02 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit; coverage gate | backend 647 passed (one cov-run flake rerun green); RUFF/MYPY/BANDIT:0; gate PASS overall 93.96 |
 
 ## History
 - 2026-12-01 File created.
