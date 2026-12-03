@@ -242,3 +242,43 @@ async def test_graph_campaign_nodes_and_edge_shape(graph_db: str, app) -> None: 
     edge = next(e for e in g["edges"])
     assert edge["edge_type"] == "same-campaign"
     assert {"confidence", "review_state", "src_id", "dst_id"} <= set(edge)
+
+
+# ------------------------------------------------------------- entity-rooted expansion (P5-06)
+
+
+async def test_entity_graph_route_supports_campaign_root(graph_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    """Canvas expand affordance must work for campaign nodes too — same truncation contract,
+    rooted at any graph-resolvable entity type."""
+    camp = await _campaign(graph_db, "Expand Camp Root")
+    a1 = await _actor(graph_db, "Expand Member One")
+    a2 = await _actor(graph_db, "Expand Member Two")
+    await _edge(graph_db, ("threat_actor", a1), ("campaign", camp), "same-campaign")
+    await _edge(graph_db, ("threat_actor", a2), ("campaign", camp), "same-campaign")
+
+    cookies = await _login(app, "reader")
+    async with _client(app) as ac:
+        r = await ac.get(f"/api/v1/entities/campaign/{camp}/graph?depth=1", cookies=cookies)
+        assert r.status_code == 200, r.text
+        g = r.json()
+        assert g["root_id"] == camp and g["depth"] == 1
+        types = {n["type"] for n in g["nodes"]}
+        assert types == {"campaign", "threat_actor"}
+        labels = {n["label"] for n in g["nodes"]}
+        assert {"Expand Member One", "Expand Member Two"} <= labels
+        assert len(g["edges"]) == 2
+
+
+async def test_entity_graph_route_rejects_unknown_type_and_id(graph_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    camp = await _campaign(graph_db, "Reject Camp")
+    cookies = await _login(app, "reader")
+    async with _client(app) as ac:
+        r_bad = await ac.get(f"/api/v1/entities/widget/{camp}/graph", cookies=cookies)
+        assert r_bad.status_code == 422
+
+        import uuid
+
+        r_missing = await ac.get(
+            f"/api/v1/entities/campaign/{uuid.uuid4()}/graph", cookies=cookies
+        )
+        assert r_missing.status_code == 404
