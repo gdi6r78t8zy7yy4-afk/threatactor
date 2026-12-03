@@ -7,6 +7,7 @@ rate-limited per email in Redis so the limit is shared across workers.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import secrets
 from typing import Any
@@ -77,15 +78,37 @@ async def _enforce_login_rate_limit(redis: Redis, email: str, settings: Settings
         raise RateLimitedError()
 
 
-def _refresh_rl_key(request: Request) -> str:
+def _refresh_rl_key(request: Request, settings: Settings) -> str:
+    """Rate-limit bucket for /auth/refresh (KI-007).
+
+    Default (trusted_proxy_hops=0): socket IP — XFF is client-supplied and must never mint a
+    fresh bucket. With N hops trusted: key on the Nth-from-right XFF entry, but ONLY after the
+    whole chain parses as IPs; anything malformed falls back to the socket IP (fail closed).
+    """
+    if settings.trusted_proxy_hops > 0:
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            parts = [p.strip() for p in xff.split(",")]
+            if len(parts) >= settings.trusted_proxy_hops and all(
+                _is_ip_literal(p) for p in parts
+            ):
+                return f"refresh:rl:{parts[-settings.trusted_proxy_hops]}"
     ip = request.client.host if request.client else "unknown"
     return f"refresh:rl:{ip}"
+
+
+def _is_ip_literal(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 async def _enforce_refresh_rate_limit(request: Request, redis: Redis, settings: Settings) -> None:
     """Refresh tokens are high-entropy, but repeated invalid presentations are a theft signal —
     limit per client IP (criterion 8: auth endpoints plural)."""
-    key = _refresh_rl_key(request)
+    key = _refresh_rl_key(request, settings)
     count = await redis.incr(key)
     if count == 1:
         await redis.expire(key, settings.login_rate_limit_window_seconds)
@@ -162,7 +185,7 @@ async def refresh(
         raise AuthenticationError("Invalid refresh token.")
 
     access, ttl = auth_service.mint_access_token(dict(row), settings)
-    await redis.delete(_refresh_rl_key(request))  # successful rotation resets the IP counter
+    await redis.delete(_refresh_rl_key(request, settings))  # rotation resets THIS client's counter
     _set_session_cookies(
         response, access=access, access_ttl=ttl, refresh=new_refresh, csrf=None, settings=settings
     )

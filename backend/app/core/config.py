@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     refresh_token_ttl_days: int = Field(default=14, ge=1, le=90)
     login_rate_limit_attempts: int = Field(default=5, ge=1, le=100)
     login_rate_limit_window_seconds: int = Field(default=60, ge=5, le=3600)
+    # KI-007 (P8-04): 0 = never trust X-Forwarded-For (key on socket IP; correct for the
+    # documented single-host deployment). N>0 means exactly N trusted proxy hops sit in front
+    # and the refresh limiter keys on the Nth-from-right XFF entry. Never raise this unless
+    # every hop is genuinely yours — clients can forge everything to the left of it.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=10)
 
     health_check_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     cors_origins: list[str] = []
