@@ -9,7 +9,9 @@ connector lacking required config → 409 (never a silent no-op).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import asyncio
+import time
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import asyncpg
@@ -41,6 +43,26 @@ def _runs_env(monkeypatch: pytest.MonkeyPatch, runs_db: str) -> None:
         "REDIS_URL",
         f"redis://:{env_file_value('REDIS_PASSWORD')}@127.0.0.1:{env_file_value('REDIS_PORT')}/11",
     )
+
+
+@pytest.fixture(autouse=True)
+async def _runs_clean(_runs_env: None, runs_db: str) -> AsyncIterator[None]:
+    """P8-07: queued triggers leave DB rows AND arq jobs behind — neither may leak across tests."""
+    from redis.asyncio import Redis
+
+    await _sql(
+        runs_db,
+        "UPDATE collection_run SET status='failed', finished_at=now(),"
+        " error_summary='test cleanup' WHERE connector='fake'"
+        # text cast: works before the 'queued' enum value exists (migration 0024) and after.
+        " AND status::text IN ('queued','running')",
+    )
+    r = Redis.from_url(
+        f"redis://:{env_file_value('REDIS_PASSWORD')}@127.0.0.1:{env_file_value('REDIS_PORT')}/11"
+    )
+    await r.flushdb()  # db 11 is dedicated to these tests
+    await r.aclose()
+    yield
 
 
 @pytest.fixture
@@ -209,26 +231,29 @@ async def test_trigger_not_configured_409(
 # --------------------------------------------------------------------------- trigger execution
 
 
-async def test_trigger_success_writes_manual_run_and_audits(
+async def test_trigger_returns_202_queued_row_without_executing(
     runs_db: str, app, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
 ) -> None:
+    """KI-016: trigger must ENQUEUE (202 + queued row), never collect inline."""
     _patch_registry(monkeypatch, lambda engine: FakeConnector(engine))
     cookies, hdrs = await _login(app, "admin")
     async with _client(app) as ac:
         resp = await ac.post(
             "/api/v1/collection-runs/fake/trigger", cookies=cookies, headers=hdrs
         )
-        assert resp.status_code == 200, resp.text
+        assert resp.status_code == 202, resp.text
         body = resp.json()
-        assert body["status"] == "success"
-        assert body["records_ingested"] == 5
+        assert body["status"] == "queued"
+        assert body["records_ingested"] == 0
 
     rows = await _sql(
         runs_db,
         "SELECT status, trigger, records_ingested FROM collection_run WHERE connector='fake'",
     )
     assert len(rows) == 1
-    assert rows[0]["status"] == "success" and rows[0]["trigger"] == "manual"
+    # No inline execution: the row is still queued, nothing collected.
+    assert rows[0]["status"] == "queued" and rows[0]["trigger"] == "manual"
+    assert rows[0]["records_ingested"] == 0
     audit = await _sql(
         runs_db,
         "SELECT action FROM audit_log WHERE target_type='collection_run'"
@@ -237,26 +262,130 @@ async def test_trigger_success_writes_manual_run_and_audits(
     assert audit
 
 
-async def test_trigger_connector_failure_recorded_not_raised(
+async def test_duplicate_trigger_while_active_409(
     runs_db: str, app, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
 ) -> None:
+    """One active (queued/running) run per connector — second trigger is a clean 409."""
+    _patch_registry(monkeypatch, lambda engine: FakeConnector(engine))
+    cookies, hdrs = await _login(app, "admin")
+    async with _client(app) as ac:
+        first = await ac.post(
+            "/api/v1/collection-runs/fake/trigger", cookies=cookies, headers=hdrs
+        )
+        assert first.status_code == 202, first.text
+        second = await ac.post(
+            "/api/v1/collection-runs/fake/trigger", cookies=cookies, headers=hdrs
+        )
+        assert second.status_code == 409, second.text
+
+    rows = await _sql(runs_db, "SELECT status FROM collection_run WHERE connector='fake'")
+    assert len(rows) == 1, f"duplicate trigger must not mint a second row: {rows}"
+
+
+async def test_trigger_queue_failure_marks_row_failed(
+    runs_db: str, app, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    """If enqueue fails the queued row must NOT linger — mark failed and surface 503."""
+    _patch_registry(monkeypatch, lambda engine: FakeConnector(engine))
+
+    async def _boom(*args: Any, **kwargs: Any) -> None:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(app.state.queue, "enqueue_job", _boom)
+    cookies, hdrs = await _login(app, "admin")
+    async with _client(app) as ac:
+        resp = await ac.post(
+            "/api/v1/collection-runs/fake/trigger", cookies=cookies, headers=hdrs
+        )
+        assert resp.status_code == 503, resp.text
+
+    rows = await _sql(
+        runs_db, "SELECT status, error_summary FROM collection_run WHERE connector='fake'"
+    )
+    assert len(rows) == 1 and rows[0]["status"] == "failed"
+    assert "enqueue" in (rows[0]["error_summary"] or "").lower()
+
+
+# ----------------------------------------------------- worker executes queued runs (end-to-end)
+
+
+def _redis_url() -> str:
+    return (
+        f"redis://:{env_file_value('REDIS_PASSWORD')}@127.0.0.1:{env_file_value('REDIS_PORT')}/11"
+    )
+
+
+async def _await_terminal(db: str, connector: str, timeout: float = 30.0) -> Any:  # noqa: ANN401
+    """Poll until the newest run for `connector` leaves queued/running (real worker writes it)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        rows = await _sql(
+            db,
+            "SELECT status, records_ingested, error_summary FROM collection_run"
+            " WHERE connector=$1 ORDER BY started_at DESC LIMIT 1",
+            connector,
+        )
+        if rows and rows[0]["status"] not in ("queued", "running"):
+            return rows[0]
+        if time.monotonic() > deadline:
+            raise AssertionError(f"run for {connector} never reached terminal state: {rows}")
+        await asyncio.sleep(0.25)
+
+
+async def _drain_with_real_worker(app, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """Run the REAL arq worker in-process against test redis — enqueue→execute→DB round trip."""
+    from arq.connections import RedisSettings
+    from arq.worker import Worker
+
+    from app.workers.jobs import run_collection
+
+    worker = Worker(
+        functions=[run_collection],
+        redis_settings=RedisSettings.from_dsn(_redis_url()),
+        max_jobs=10,
+    )
+    await worker.start()
+    try:
+        await asyncio.sleep(0.5)  # let the job loop come up; jobs were enqueued pre-start
+        await _await_terminal(TEST_DB, "fake")
+    finally:
+        await worker.close(close_timeout=2.0)
+
+
+async def test_queued_run_executes_end_to_end_by_worker(
+    runs_db: str, app, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    """Acceptance core: API enqueues; worker adopts the queued row and drives it to success."""
+    _patch_registry(monkeypatch, lambda engine: FakeConnector(engine))
+    cookies, hdrs = await _login(app, "admin")
+    async with _client(app) as ac:
+        resp = await ac.post(
+            "/api/v1/collection-runs/fake/trigger", cookies=cookies, headers=hdrs
+        )
+        assert resp.status_code == 202, resp.text
+
+    await _drain_with_real_worker(app, monkeypatch)
+    row = await _await_terminal(runs_db, "fake")
+    assert row["status"] == "success", f"worker did not finish the run: {dict(row)}"
+    assert row["records_ingested"] == 5
+
+
+async def test_queued_run_failure_recorded_by_worker(
+    runs_db: str, app, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    """Connector blow-ups now surface in the run row (worker-side), not the HTTP response."""
     _patch_registry(monkeypatch, lambda engine: FakeConnector(engine, fail=True))
     cookies, hdrs = await _login(app, "admin")
     async with _client(app) as ac:
         resp = await ac.post(
             "/api/v1/collection-runs/fake/trigger", cookies=cookies, headers=hdrs
         )
-        # The request succeeded (the run happened); the job's failure is in its payload.
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["status"] == "failed"
-        assert "boom" in (body.get("error_summary") or "")
+        assert resp.status_code == 202, resp.text
 
-    rows = await _sql(
-        runs_db,
-        "SELECT status FROM collection_run WHERE connector='fake' ORDER BY started_at DESC",
-    )
-    assert rows[0]["status"] == "failed"
+    await _drain_with_real_worker(app, monkeypatch)
+    row = await _await_terminal(runs_db, "fake")
+    assert row["status"] == "failed"
+    assert "boom" in (row["error_summary"] or "")
 
 
 async def test_trigger_requires_csrf(app) -> None:  # type: ignore[no-untyped-def]
