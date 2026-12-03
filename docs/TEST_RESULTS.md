@@ -87,6 +87,9 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P7-02 perf index tests (integration tier) | `pytest tests/test_perf_indexes.py -q` | red 1 failed (indexes absent) → green 2 passed; migration reversibility upgrade/downgrade/re-upgrade exit codes 0/0/0 |
 | 2026-12-03 | P7-02 before/after EXPLAIN harness | `.venv/bin/python scripts/perf_explain.py` | vuln_overview −89% (index scan), targeting sector filter −20%; control +9% = noise floor; all numbers transcribed to docs/PERFORMANCE.md |
 | 2026-12-03 | P7-02 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit; coverage gate | backend 647 passed (one cov-run flake rerun green); RUFF/MYPY/BANDIT:0; gate PASS overall 93.96 |
+| 2026-12-03 | P7-03 backup drill tests (integration tier) | `pytest tests/test_backup_drill.py -q` | red 3 failed (no script) → green 3 passed — full drill, DELETE tamper, silent-UPDATE tamper all detected |
+| 2026-12-03 | P7-03 live dev-DB drill | `DROP_AFTER=1 bash scripts/backup-drill.sh threatactors` | exit 0 — CHECKSUMS MATCH (31 tables, 45 rows); output recorded in docs/RUNBOOK.md |
+| 2026-12-03 | P7-03 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 650 passed; RUFF/MYPY/BANDIT:0 echoed |
 
 ## History
 - 2026-12-01 File created.
