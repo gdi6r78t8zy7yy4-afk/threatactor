@@ -100,13 +100,18 @@ if absent). Honest note: git HISTORY still contains the old literals — unavoid
 throwaway dev password, and the seeder's production refusal remains as defence in depth.
 
 
-## KI-011 — any refresh failure ends the session immediately (Minor, Accepted 2026-12-03)
+## KI-011 — any refresh failure ends the session immediately (Closed 2026-12-03)
 
-P7-05 ACCEPTED: ending the session on any refresh failure is deliberate fail-closed posture (possible token reuse). UX cost accepted over the replay risk.
-apiJson treats every non-ok /auth/refresh response as a dead family → session-lost handler + login
-redirect. A transient backend 5xx during rotation therefore logs the user out. Deliberate P1-06
-trade-off to guarantee no retry loops against revoked families; refine with status-code
-discrimination (401/403 vs 5xx/backoff) when reliability work lands.
+CLOSED P8-06. apiJson's single-flight refresh now distinguishes transport-level failure from a
+server answer: if fetch REJECTS (no HTTP response at all — laptop lid closed, Wi-Fi drop, API
+container restarting) it retries exactly ONCE inside the same shared promise before invoking the
+session-lost handler. A definitive HTTP answer (401/403/reuse-detected) is NEVER retried —
+replaying a token the server already saw risks tripping family-revocation on a live session, so
+the fail-closed posture for real rejections is unchanged. Concurrent 401s still share one
+attempt chain (single-flight preserved). Vitest covers all three paths: transient→retry→success,
+transient→retry→fail→logout (bounded, no third attempt), HTTP-401→immediate logout with zero
+retries.
+
 
 ## KI-012 — CI workflow has never executed on GitHub (Minor, CLOSED 2026-12-02)
 `.github/workflows/ci.yml` is validated by YAML parse + job-chain inspection and every stage's

@@ -108,6 +108,8 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P8-05 no-committed-secrets scan + seeder behaviour | `pytest tests/test_no_committed_secrets.py tests/test_seed_demo.py -q` | red: scan found 6 offenders, 2 seeder tests failed → green after doc close-out (scan's last offender was KI-010 entry itself) |
 | 2026-12-03 | P8-05 e2e live with per-run random password | `npm --prefix frontend run test:e2e` | Playwright smoke 4/4 (global-setup generated pw, force-set applied) |
 | 2026-12-03 | P8-05 full regression + gates | `pytest -q`; ruff; mypy; tsc --noEmit | backend 682 passed; RUFF/MYPY/TSC:0 echoed |
+| 2026-12-03 | P8-06 refresh network resilience (unit tier, Vitest+msw) | `vitest run tests/apiClient.test.ts` | red: 2 failed / 9 passed → green: 11 passed |
+| 2026-12-03 | P8-06 full frontend regression + typecheck | `vitest run`; `tsc --noEmit -p tsconfig.json` | 17 files / 83 tests passed; TSC:0 echoed |
 
 ## History
 - 2026-12-01 File created.
