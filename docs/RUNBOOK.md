@@ -118,16 +118,34 @@ backup-drill: OK
 command re-run verifies whatever schema level you are on. The comparison query streams
 per-table aggregates rather than row data, so it scales to production volumes.)
 
+### Scheduled backups (KI-020, P7-05)
+
+Capture is automated via an opt-in sidecar — it does **not** join the default stack:
+
+```bash
+docker compose --profile backups up -d   # starts immediately-dumping loop (daily by default)
+BACKUP_INTERVAL_SECONDS=3600 BACKUP_KEEP_COUNT=48 docker compose --profile backups up -d
+docker compose exec backups ls -l /dumps  # dumps land in the backup-dumps volume
+```
+
+The sidecar runs `pg_dump` inside the same pinned postgres image (version match), stages each
+dump to `.partial` then `mv`s atomically, and prunes by count (`BACKUP_KEEP_COUNT`, default 14).
+Verified live 2026-12-03: first dump written immediately (244 KB), `pg_restore --list` validates
+the archive. **Honest scope:** this automates capture only — restore verification stays on-demand
+(`scripts/backup-drill.sh`), there is no alerting on failed runs yet, and `/dumps` is a local
+volume: an off-host copy remains operator duty before this counts as disaster recovery.
+
 ### RPO note — honest current state
 
-**There is no automated backup schedule.** Backups are manual-trigger only, so the realistic
-RPO equals "time since someone last ran a dump" — potentially unbounded. Until a scheduler
-exists (KI-020), operators should:
+**Capture is automated (P7-05), verification and off-host copies are not.** With the `backups`
+profile running, realistic RPO is ≤ one dump interval; without it, backups are manual-trigger
+only. Incident planning must assume: dumps exist only on the same host volume as the database,
+no alerting fires when a dump fails, and no restore has been verified automatically. Operators
+should still:
 
 1. Run `scripts/backup-drill.sh <prod-db> KEEP_DUMP=1` before any schema migration or deploy;
-2. Treat the kept dump path as sensitive material (full intelligence data, TLP applies);
-3. A sensible starting cadence once automated is daily `pg_dump` + weekly restore drill —
-   but that automation does not exist yet and must not be assumed in incident planning.
+2. Treat kept dumps and `/dumps` as sensitive material (full intelligence data, TLP applies);
+3. Copy recent dumps off-host on whatever cadence the agreed RPO demands — nothing does this yet.
 
 ### Failure modes worth recognising
 
@@ -153,7 +171,9 @@ never commit or log them. Public feeds use their published endpoints. Every run 
 | Endpoints 500 but healthz green, fresh-ish stack | DB behind schema head — run `make migrate`; if it fails with `No 'script_location' key`, the image regressed (see Migrations note) | fixed P7-04; watch for regression |
 | Login returns 422 `csrf_missing` on a state-changing call | Cookie-auth mutation without `X-CSRF-Token` header — frontend handles this; curl/scripts must replay the `csrf_token` cookie as that header | by design (ADR-009) |
 | Login 429 after repeated failures | Auth rate limiting per email+window — wait for window expiry or clear `login:rl:*` keys in redis | by design |
-| No automated backups exist | RPO is manual-trigger only; run the drill before risky operations (see RPO note) | KI-020 open |
-| Session cookie captured / token replay window | Access tokens are short-lived but there is a bounded rebinding window for stolen cookies | KI-019 documented, open — P7-05 triage |
+| No recent dumps despite `backups` profile | Sidecar not running (`docker compose --profile backups ps`) or pg_dump failed — check `docker compose logs backups`; run drill manually meanwhile | KI-020 mitigated, open (no alerting) |
+| Session cookie captured / token replay window | Access tokens are short-lived but there is a bounded rebinding window for stolen cookies; ports bind 127.0.0.1 only, so exploitation needs local access | KI-019 accepted risk (P7-05 triage) |
+| `partition ... has no partition` insert errors on audit writes after ~2027-12 | audit_log partitions end 2027-12 — add future partitions before then: create a migration adding `PARTITION OF audit_log FOR VALUES FROM (...) TO (...)`, or switch the table to pg_partman. Do NOT drop old partitions blindly (audit retention) | KI-005 open, scheduled pre-2027-12 |
+| Refresh rate limiting ineffective/wrong when behind a proxy | Limiter keys on socket IP; behind any proxy all requests share one key — terminate XFF at a trusted proxy and deploy per-instance limiters first | KI-007 accepted for single-host MVP |
 | `duplicate key value violates unique constraint` on ingest retry | Connector idempotency keys working as intended — inspect the `collection_run`, do not delete constraints | by design |
 | Redis "database index out of range" in tests | Test suites use per-module DB indexes; compose redis runs `--databases 32` — keep that flag if recreating | fixed P5-04 |
