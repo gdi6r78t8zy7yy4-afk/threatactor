@@ -176,8 +176,8 @@ def test_scheduled_backup_script_contract() -> None:
     text = script.read_text()
     assert "pg_dump" in text
     assert "--format=custom" in text
-    # atomic: dump to temp then mv into place — a killed run must never leave a half-file
-    assert re.search(r"\bmv\s+\"?\$?\{?tmp", text), "dump must be staged to tmp and moved atomically"
+    # atomic: dump to temp then mv — a killed run must never leave a half-file
+    assert re.search(r"\bmv\s+\"?\$?\{?tmp", text), "dump must stage to tmp and move atomically"
     # retention pruning present, driven by BACKUP_KEEP_COUNT
     assert "BACKUP_KEEP_COUNT" in text and ("tail -n +" in text or "-mtime" in text)
 
@@ -193,7 +193,8 @@ def test_compose_backups_profile_service() -> None:
     assert svc["profiles"] == ["backups"], "must be profile-gated — default stack unchanged"
     assert svc["image"] == doc["services"]["postgres"]["image"], "pg_dump client must match server"
     assert any("/dumps" in str(v) for v in svc["volumes"])
-    assert any("scheduled-backup.sh" in str(v) for v in svc["volumes"]) or "scheduled-backup.sh" in str(
-        svc.get("command", "")
+    wired = "scheduled-backup.sh" in str(svc.get("command", "")) or any(
+        "scheduled-backup.sh" in str(v) for v in svc["volumes"]
     )
+    assert wired, "sidecar must execute scripts/scheduled-backup.sh"
     assert "backup-dumps" in doc["volumes"], "dumps must survive container recreation"

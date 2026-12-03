@@ -293,16 +293,18 @@ async def test_bearer_token_issue_use_and_immediate_revoke(client: AsyncClient) 
     after = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {plaintext}"})
     assert after.status_code == 401
 
-    # KI-008 close-out: the audit rows for issue/revoke must actually be asserted, not just written.
+    # KI-008 close-out: audit rows for issue/revoke must be asserted, not just written.
     rows = await _sql(
-        "SELECT action, target_type FROM audit_log WHERE action LIKE 'api_token.%' ORDER BY created_at"
+        "SELECT action, target_type FROM audit_log"
+        " WHERE action LIKE 'api_token.%' ORDER BY created_at"
     )
     actions = [(r["action"], r["target_type"]) for r in rows]  # type: ignore[union-attr]
     assert ("api_token.created", "api_token") in actions
     assert ("api_token.revoked", "api_token") in actions
 
 
-async def test_reader_cannot_issue_api_tokens(client: AsyncClient) -> None:    # analyst is not admin → denial; also proves role claim drives authorization.
+async def test_reader_cannot_issue_api_tokens(client: AsyncClient) -> None:
+    # analyst is not admin → denial; also proves role claim drives authorization.
     login = await _login(client, email="analyst@acme.example", password="Anal1st-S3cret!")
     jar = _cookies(login)
     resp = await client.post(
