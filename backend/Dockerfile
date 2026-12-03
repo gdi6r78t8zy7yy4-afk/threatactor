@@ -24,6 +24,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Application code last so dependency layers stay cached across app edits.
 COPY app ./app
 
+# Migration + ops-script assets: `make migrate` runs alembic INSIDE this image and
+# seed-demo runs scripts/seed_demo.py here. Both were broken until P7-04 clean-clone —
+# pinned by tests/test_seed_demo.py::test_dockerfile_ships_migration_and_script_assets.
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
+COPY scripts ./scripts
+
 # Non-root runtime user (least privilege; nothing in the container needs to write).
 RUN groupadd --gid 10001 cti && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin cti
 USER 10001:10001

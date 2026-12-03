@@ -11,7 +11,7 @@ TEST_PG_PORT   := $(or $(TEST_PG_PORT),15432)
 TEST_REDIS_PORT := $(or $(TEST_REDIS_PORT),16379)
 
 .DEFAULT_GOAL := help
-.PHONY: help api worker frontend migrate lint typecheck test test-unit test-integration \
+.PHONY: help api worker frontend migrate seed-demo lint typecheck test test-unit test-integration \
         authz-matrix alembic-fresh worker-smoke security coverage-gate ci ci-down clean-cov help
 
 help: ## List targets
@@ -30,6 +30,9 @@ frontend: ## Start Vite dev server
 
 migrate: ## Apply migrations to the dev-stack Postgres
 	$(COMPOSE) exec -T api alembic upgrade head
+
+seed-demo: ## Seed fictional demo data into the dev-stack DB (refuses ENVIRONMENT=production)
+	$(COMPOSE) exec -T api python scripts/seed_demo.py
 
 # --- gates (order mirrors ci.yml; each blocks on failure) ---------------------
 
