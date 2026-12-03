@@ -103,6 +103,8 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P8-02 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 669 passed; RUFF/MYPY/BANDIT:0 echoed |
 | 2026-12-03 | P8-03 connect-time SSRF gate (unit tier) | `pytest tests/test_ssrf_connect_time.py -q` | red 7 failed → green 7 passed; live in-api: attack.mitre.org 1.5MB via pinned transport, metadata veto |
 | 2026-12-03 | P8-03 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 676 passed (all connector fixture suites unaffected); RUFF/MYPY/BANDIT:0 echoed |
+| 2026-12-03 | P8-04 refresh RL trusted-proxy XFF (integration tier) | `pytest tests/test_auth.py -k "xff or rl_key"` | red 2 failed/2 pins pass → green 4 passed |
+| 2026-12-03 | P8-04 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 680 passed; RUFF/MYPY/BANDIT:0 echoed |
 
 ## History
 - 2026-12-01 File created.

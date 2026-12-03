@@ -62,12 +62,16 @@ FROM OLD, i.e. the statement didn't set it itself → explicit backfill values s
 + BEFORE UPDATE trigger on users. Zero app-code change; function is reusable for future tables.
 
 
-## KI-007 — refresh rate limiter keyed on socket IP (Minor, Accepted 2026-12-03)
+## KI-007 — refresh rate limiter keyed on socket IP (Closed 2026-12-03)
 
-P7-05 ACCEPTED FOR MVP: correct behind the documented single-host 127.0.0.1-only deployment; multi-instance/proxied deployments must terminate X-Forwarded-For at a trusted proxy first — added to RUNBOOK.
-P1-04 limits /auth/refresh per request.client.host. Behind proxies this is the LB address and
-behind NAT many users share one key; needs proxy-aware client-IP resolution with a trusted
-X-Forwarded-For hop count — schedule with ops hardening (Phase 7) or earlier if we front the API.
+CLOSED P8-04. New setting `TRUSTED_PROXY_HOPS` (default 0 → unchanged socket-IP keying, the
+correct posture for the documented single-host deployment). When set to N>0, /auth/refresh keys
+on the Nth-from-right X-Forwarded-For entry ONLY if every entry in the chain parses as an IP —
+any garbage falls back to the socket bucket (fail closed; a malformed header must never mint a
+fresh limit). The rotation-success counter reset derives the identical key (mypy-enforced since
+the helper now takes settings). Caveat unchanged and documented in .env.example: clients forge
+everything left of your last trusted hop, so N must equal exactly the proxy hops you own.
+
 
 ## KI-008 — api_token.created/revoked audit rows written but not test-asserted (Closed 2026-12-03)
 Code path exercised by bearer-token tests; explicit audit-row assertions to be added when P1-05
