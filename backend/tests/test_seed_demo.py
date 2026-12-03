@@ -32,10 +32,16 @@ SCRIPT = BACKEND_ROOT / "scripts" / "seed_demo.py"
 DOCKERFILE = BACKEND_ROOT / "Dockerfile"
 
 
-def _run_seeder(db: str, environment: str = "local") -> subprocess.CompletedProcess[str]:
+def _run_seeder(
+    db: str, environment: str = "local", password: str | None = "Seed-Test-Pw-A!"
+) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["DATABASE_URL"] = dsn(db)
     env["ENVIRONMENT"] = environment
+    if password is not None:
+        env["DEMO_PASSWORD"] = password
+    else:
+        env.pop("DEMO_PASSWORD", None)
     return subprocess.run(
         [sys.executable, str(SCRIPT)],
         cwd=BACKEND_ROOT, env=env, capture_output=True, text=True, timeout=180,
@@ -124,3 +130,38 @@ def test_dockerfile_ships_migration_and_script_assets() -> None:
         assert any(asset in ln for ln in copy_lines), (
             f"Dockerfile must COPY {asset} into the image — compose-side migrate/seed breaks"
         )
+
+
+def _password_hash(db: str, email: str) -> str | None:
+    async def run() -> str | None:
+        conn = await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
+        try:
+            q = "SELECT password_hash FROM users WHERE lower(email)=lower($1)"
+            return await conn.fetchval(q, email)
+        finally:
+            await conn.close()
+
+    return asyncio.run(run())
+
+
+def test_seeder_requires_explicit_password(seed_db: str) -> None:
+    """KI-010: no committed default — the seeder must refuse to invent one silently."""
+    proc = _run_seeder(seed_db, password=None)
+    assert proc.returncode == 2, f"expected refusal, got rc={proc.returncode}: {proc.stdout}"
+    assert "DEMO_PASSWORD" in proc.stderr
+
+
+def test_reseed_forces_new_password_on_existing_users(seed_db: str) -> None:
+    """e2e/clean-clone generate a random password per run — re-seed must apply it to EXISTING
+    demo users, otherwise every second run against the same DB is unloginable."""
+    from app.services.auth_service import verify_password
+
+    proc = _run_seeder(seed_db, password="Seed-Test-Pw-A!")
+    assert proc.returncode == 0, proc.stderr
+    h1 = _password_hash(seed_db, "demo-analyst@acme.example")
+    assert h1 and verify_password(h1, "Seed-Test-Pw-A!")
+
+    proc2 = _run_seeder(seed_db, password="Seed-Test-Pw-B!")
+    assert proc2.returncode == 0, proc2.stderr
+    h2 = _password_hash(seed_db, "demo-analyst@acme.example")
+    assert h2 and verify_password(h2, "Seed-Test-Pw-B!"), "re-seed did not force the new password"
