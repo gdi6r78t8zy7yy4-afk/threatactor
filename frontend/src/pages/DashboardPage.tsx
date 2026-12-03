@@ -266,8 +266,9 @@ export function DashboardPage() {
       <div ref={gridRef}>
         <GridLayout
           width={gridWidth}
-          cols={GRID_COLS}
-          rowHeight={ROW_H}
+          // react-grid-layout v2 moved cols/rowHeight into gridConfig — top-level props are
+          // silently ignored at runtime (v1 habit; ROW_H=48 was never actually applied).
+          gridConfig={{ cols: GRID_COLS, rowHeight: ROW_H }}
           layout={toRgl(tiles)}
           onDragStop={(layout) => persist(fromRgl(layout))}
           onResizeStop={(layout) => persist(fromRgl(layout))}

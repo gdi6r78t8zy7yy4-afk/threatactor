@@ -128,7 +128,7 @@ describe("report builder (P6-06)", () => {
 
     await u.click(screen.getByRole("button", { name: /^create report$/i }));
     await waitFor(() => expect(createdBody).not.toBeNull());
-    const body = createdBody as {
+    const body = createdBody as unknown as {
       title: string; sections: { kind: string; references: unknown[] }[];
     };
     expect(body.title).toBe("Fresh Report");

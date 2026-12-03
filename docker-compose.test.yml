@@ -17,8 +17,11 @@ services:
     restart: "no"
 
   redis:
-    # No AOF — data is discarded with the container.
-    command: ["sh", "-c", "exec redis-server --requirepass \"$${REDIS_PASSWORD}\""]
+    # No AOF — data is discarded with the container. --databases 32 MUST stay in sync with
+    # docker-compose.yml (P5-04): tests allocate per-module DB indexes, and this command
+    # override silently dropped the flag back to the default 16 → 'DB index is out of range'
+    # across ~27 integration tests once module count grew past it (caught by P7-05 make ci).
+    command: ["sh", "-c", "exec redis-server --databases 32 --requirepass \"$${REDIS_PASSWORD}\""]
     ports: !override
       - "127.0.0.1:${REDIS_TEST_PORT:-16379}:6379"
     volumes: !override

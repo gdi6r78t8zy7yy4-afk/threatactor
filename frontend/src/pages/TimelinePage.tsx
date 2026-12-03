@@ -6,7 +6,7 @@
 
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { init } from "echarts";
+import { init, type EChartsOption } from "echarts";
 
 import { getCampaignTimeline } from "../api/analytics";
 import { qk } from "../api/queryKeys";
@@ -20,7 +20,9 @@ export function TimelinePage() {
   useEffect(() => {
     if (!timelineQ.data || !hostRef.current) return;
     const chart = init(hostRef.current);
-    chart.setOption(buildTimelineOption(timelineQ.data));
+    // Local option type is intentionally loose (unit-testable builder, DOM-free) —
+    // cast at the echarts boundary.
+    chart.setOption(buildTimelineOption(timelineQ.data) as unknown as EChartsOption);
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
     return () => {

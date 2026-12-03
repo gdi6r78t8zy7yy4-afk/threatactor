@@ -69,6 +69,13 @@ def _run_drill(*args: str, skip_dump: bool = False) -> subprocess.CompletedProce
     env = os.environ.copy()
     keys = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     env.update({k: env_file_value(k) for k in keys})
+    # Under `make ci` the integration tier runs against the ephemeral TEST stack
+    # (POSTGRES_PORT != 5432): scratch DBs live there, so the drill's compose exec must
+    # target that project too — otherwise psql runs inside the DEV postgres and every
+    # scratch database "does not exist".
+    if os.environ.get("POSTGRES_PORT", "5432") != "5432":
+        env["COMPOSE_FILE"] = "docker-compose.yml:docker-compose.test.yml"
+        env["COMPOSE_PROJECT_NAME"] = "threatactors-test"
     if skip_dump:
         env["SKIP_DUMP"] = "1"
     return subprocess.run(

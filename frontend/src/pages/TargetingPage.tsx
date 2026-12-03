@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { init } from "echarts";
+import { init, type EChartsOption } from "echarts";
 
 import { getTargetingSummary } from "../api/analytics";
 import { qk } from "../api/queryKeys";
@@ -31,7 +31,10 @@ export function TargetingPage() {
     if (!option || !hostRef.current) return;
     ensureWorldMap();
     const chart = init(hostRef.current);
-    chart.setOption(option);
+    // Builders stay DOM-free/unit-testable and MapOption carries unmappedCodes for the
+    // warning banner; echarts' typed entry point takes a pure option — cast at boundary.
+    const { unmappedCodes: _ignored, ...echartsOption } = option;
+    chart.setOption(echartsOption as unknown as EChartsOption);
     const onResize = () => chart.resize();
     window.addEventListener("resize", onResize);
     return () => {

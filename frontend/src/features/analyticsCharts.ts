@@ -46,7 +46,7 @@ export interface TimelineBar {
 export interface TimelineOption {
   tooltip: Record<string, unknown>;
   xAxis: Record<string, unknown>;
-  yAxis: { type: "category"; data: string[] };
+  yAxis: { type: "category"; data: string[]; inverse?: boolean };
   series: [{ type: "custom"; renderItem: unknown; encode: Record<string, unknown>; data: TimelineBar[] }];
 }
 

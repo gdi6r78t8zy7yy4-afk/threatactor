@@ -127,7 +127,7 @@ describe("dashboard grid (P5-05)", () => {
     await u.click(screen.getByRole("button", { name: /remove Pending Relationships/i }));
 
     await waitFor(() => expect(putBody).not.toBeNull());
-    const body = putBody as { layout: { widget_key: string }[]; expected_version: number };
+    const body = putBody as unknown as { layout: { widget_key: string }[]; expected_version: number };
     expect(body.expected_version).toBe(3);
     expect(body.layout.map((t) => t.widget_key)).toEqual(["collection-status"]);
 
@@ -159,7 +159,7 @@ describe("dashboard grid (P5-05)", () => {
     await u.click(screen.getByRole("button", { name: /^add$/i }));
 
     await waitFor(() => expect(putBody).not.toBeNull());
-    const body = putBody as { layout: { widget_key: string }[]; expected_version: number };
+    const body = putBody as unknown as { layout: { widget_key: string }[]; expected_version: number };
     expect(body.expected_version).toBe(5);
     expect(body.layout.map((t) => t.widget_key).sort()).toEqual(["recent-campaigns", "top-actors"]);
 

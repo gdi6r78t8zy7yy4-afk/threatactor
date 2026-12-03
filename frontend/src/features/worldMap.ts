@@ -13,7 +13,9 @@ let registered = false;
 
 export function ensureWorldMap(): void {
   if (registered) return;
-  const geo = JSON.parse(worldGeoRaw) as Record<string, unknown>;
+  // ?raw gives an opaque string; registerMap wants echarts' GeoJSON input type — parse once,
+  // cast at this boundary (shape is a validated FeatureCollection in assets/).
+  const geo = JSON.parse(worldGeoRaw) as unknown as Parameters<typeof registerMap>[1];
   registerMap("world", geo);
   registered = true;
 }
