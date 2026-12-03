@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.api.deps import get_engine, require_roles
-from app.schemas.analytics import TargetingSummary, VulnerabilityPage
+from app.schemas.analytics import TargetingSummary, TopActorsResponse, VulnerabilityPage
 from app.services import analytics_service
 
 router = APIRouter(tags=["analytics"])
@@ -22,6 +22,19 @@ async def get_targeting_summary(
     engine: AsyncEngine = Depends(get_engine),
 ) -> TargetingSummary:
     return TargetingSummary.model_validate(await analytics_service.targeting_summary(engine))
+
+
+@router.get("/analytics/top-actors", response_model=TopActorsResponse)
+async def get_top_actors(
+    dimension: Literal["activity"] = Query(default="activity"),
+    limit: int = Query(default=5, ge=1, le=50),
+    _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
+    engine: AsyncEngine = Depends(get_engine),
+) -> TopActorsResponse:
+    """Dashboard 'top actors' widget feed. Only activity is batchable server-side today —
+    other dimensions need per-actor computation and are refused (422), not approximated."""
+    body = await analytics_service.top_actors(engine, dimension, limit)
+    return TopActorsResponse.model_validate(body)
 
 
 @router.get("/vulnerabilities", response_model=VulnerabilityPage)

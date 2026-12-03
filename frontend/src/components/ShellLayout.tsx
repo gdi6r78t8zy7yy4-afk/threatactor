@@ -57,6 +57,9 @@ export function ShellLayout() {
             <Link to="/reports" className="text-sky-400 hover:text-sky-300">
               Reports
             </Link>
+            <Link to="/relationships" className="text-sky-400 hover:text-sky-300">
+              Relationships
+            </Link>
             <Link to="/runs" className="text-sky-400 hover:text-sky-300">
               Ingestion
             </Link>

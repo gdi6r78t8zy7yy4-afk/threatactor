@@ -71,6 +71,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/analytics/top-actors": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/api-tokens": {
     "admin": "allowed",
     "analyst": "deny_403",

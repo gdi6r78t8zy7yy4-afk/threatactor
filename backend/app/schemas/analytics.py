@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -54,3 +56,15 @@ class VulnerabilityRow(BaseModel):
 class VulnerabilityPage(BaseModel):
     total: int
     items: list[VulnerabilityRow]
+
+
+class TopActorRow(BaseModel):
+    actor_id: UUID
+    name: str
+    score: int  # activity dimension only — min(100, 20×obs/90d), mirrors scoring_service
+    rationale: str
+
+
+class TopActorsResponse(BaseModel):
+    dimension: Literal["activity"]
+    items: list[TopActorRow]

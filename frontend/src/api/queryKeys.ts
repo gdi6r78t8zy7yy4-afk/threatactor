@@ -18,6 +18,14 @@ export const qk = {
     list: (filters?: Record<string, unknown>) =>
       ["reports", filters ?? {}] as const,
   },
+  widgets: { all: ["widgets"] as const },
+  dashboardLayout: { key: ["dashboard-layout"] as const },
+  topActors: { all: ["top-actors"] as const },
+  campaigns: { all: ["campaigns"] as const },
+  relationships: {
+    all: ["relationships"] as const,
+    list: (filters?: Record<string, unknown>) => ["relationships", filters ?? {}] as const,
+  },
   actor: {
     detail: (id: string) => ["actor", id] as const,
     assessments: (id: string, includeSuperseded: boolean) =>

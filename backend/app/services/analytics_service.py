@@ -119,3 +119,45 @@ async def list_vulnerabilities(
         ).mappings().all()
 
     return {"total": total, "items": [dict(r) for r in rows]}
+
+
+async def top_actors(engine: AsyncEngine, dimension: str, limit: int) -> dict[str, Any]:
+    """Batch activity ranking for the dashboard widget (P5-05).
+
+    Mirrors scoring_service's activity formula exactly — min(100, 20 × kill-chain
+    observations in last 90 days) — so the board and the per-actor threat score can never
+    disagree. Inactive actors are excluded (archived actors never inflate an aggregation);
+    zero-observation actors are honestly unassessable and absent rather than ranked at zero.
+    """
+    async with engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT a.id::text AS actor_id, a.name,"  # nosec B608 — const cols
+                    " count(k.id)::int AS n_obs"
+                    " FROM threat_actor a"
+                    " JOIN killchain_observation k"
+                    "   ON k.subject_type = 'threat_actor' AND k.subject_id = a.id"
+                    "  AND k.created_at >= now() - interval '90 days'"
+                    " WHERE a.is_active"
+                    " GROUP BY a.id, a.name"
+                    " ORDER BY LEAST(100, 20 * count(k.id)) DESC, a.name ASC"
+                    " LIMIT :lim"
+                ),
+                {"lim": limit},
+            )
+        ).mappings().all()
+
+    items = [
+        {
+            "actor_id": r["actor_id"],
+            "name": r["name"],
+            "score": min(100, 20 * int(r["n_obs"])),
+            "rationale": (
+                f"{int(r['n_obs'])} kill-chain observation(s) in last 90 days × 20 pts"
+                " (cap 100)"
+            ),
+        }
+        for r in rows
+    ]
+    return {"dimension": dimension, "items": items}
