@@ -159,16 +159,20 @@ nightly `pg_dump` to durable storage + weekly automated drill wired into CI or c
 on non-zero exit. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
-## KI-019 — SSRF cap resolves DNS at validation; connect-time re-resolution leaves a rebinding window (Minor, Accepted 2026-12-03)
+## KI-019 — SSRF connect-time rebinding window (Closed 2026-12-03)
 
-P7-05 ACCEPTED RISK (Minor): window is bounded by short token TTL and requires an already-stolen cookie from the same host — deployment binds all ports to 127.00.1. Connect-time IP pinning in safe_http_url noted as hardening follow-up.
-`safe_http_url` resolves the target hostname and vetoes private/link-local/metadata addresses
-before the request is issued, and every redirect hop is revalidated. But httpx performs its own
-DNS resolution when connecting: a hostile DNS operator could answer validation with a public IP
-and connect-time with 169.254.169.254 (classic rebinding). Closing it properly means pinning the
-socket to the validated address (custom resolver or connect-by-IP with Host header) — a real but
-contained risk: connector base URLs are admin-configured, not analyst-supplied per request.
-Found during P7-01 probe audit; probes in tests/test_ssrf_probes.py pin everything that IS covered.
+CLOSED P8-03. `SSRFSafeAsyncTransport` (app/connectors/base.py) now owns the production dial:
+it resolves the host itself, vetoes EVERY returned address against the private/loopback/
+link-local/metadata/CGNAT/reserved list (mixed public+private A records fail closed), then pins
+the TCP connection to a validated IP — Host header and `sni_hostname` extension preserved so
+virtual hosting and TLS certificate verification stay correct. The address vetted IS the address
+connected to; httpcore no longer resolves independently on the connector path. `safe_http_url`
+remains as first-line fast-fail (scheme/symlink checks, cheap rejection before any resolver
+call). Decimal-int IP forms are covered because the check runs on RESOLVED output. Unit tier: 7
+tests with fake resolvers + stub inner transport (no sockets leave the process); live: 1.5 MB
+HTTPS fetch from attack.mitre.org through the pinned transport with real cert verification,
+metadata IP refused.
+
 
 ## KI-018 — Gate runs captured tail output without exit codes; 6 pre-existing mypy errors slipped through (Resolved, P6-03)
 Since at least P5-02 (f6bf5b5), `app/services/graph_service.py` carried 6 mypy arg-type/comparison
