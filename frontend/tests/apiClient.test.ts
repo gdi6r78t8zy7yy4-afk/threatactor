@@ -165,3 +165,96 @@ describe("error envelope mapping", () => {
     expect((err as ApiError).message).toBe("You do not have permission.");
   });
 });
+
+
+describe("refresh network resilience (KI-011)", () => {
+  /** Wraps msw fetch: rejects the first `failCount` calls to /auth/refresh with a
+   *  network-level error (no HTTP response), counts every refresh attempt. */
+  function flakyRefresh(failCount: number) {
+    const mswFetch = globalThis.fetch;
+    let refreshCalls = 0;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (String(input).includes("/api/v1/auth/refresh")) {
+        refreshCalls += 1;
+        if (refreshCalls <= failCount) return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return mswFetch(input, init);
+    });
+    return { spy, getRefreshCalls: () => refreshCalls };
+  }
+
+  it("transient network failure on refresh retries ONCE and succeeds", async () => {
+    let meCalls = 0;
+    server.use(
+      http.get("/api/v1/auth/me", () => {
+        meCalls += 1;
+        if (meCalls === 1)
+          return HttpResponse.json(
+            { error: { code: "authentication_required", message: "Expired.", details: {} } },
+            { status: 401 },
+          );
+        return HttpResponse.json({ user_id: "u1", email: "a@b.c", role: "analyst", clearance_tlp: "CLEAR" });
+      }),
+      http.post("/api/v1/auth/refresh", () => new Response(null, { status: 204 })),
+    );
+    const lost = vi.fn();
+    setSessionLostHandler(lost);
+    const flaky = flakyRefresh(1); // first refresh attempt: network-level failure only
+    try {
+      const me = await apiJson<{ user_id: string }>("/api/v1/auth/me");
+      expect(me.user_id).toBe("u1");
+    } finally {
+      flaky.spy.mockRestore();
+    }
+    expect(flaky.getRefreshCalls()).toBe(2); // exactly one retry after the transient failure
+    expect(lost).not.toHaveBeenCalled();
+  });
+
+  it("refresh network failure twice -> exactly one retry, then session lost", async () => {
+    server.use(
+      http.get("/api/v1/auth/me", () =>
+        HttpResponse.json(
+          { error: { code: "authentication_required", message: "Expired.", details: {} } },
+          { status: 401 },
+        ),
+      ),
+    );
+    const lost = vi.fn();
+    setSessionLostHandler(lost);
+    const flaky = flakyRefresh(2); // both attempts network-level failures
+    try {
+      await expect(apiJson("/api/v1/auth/me")).rejects.toBeInstanceOf(ApiError);
+    } finally {
+      flaky.spy.mockRestore();
+    }
+    expect(flaky.getRefreshCalls()).toBe(2); // no third attempt — bounded retry
+    expect(lost).toHaveBeenCalledTimes(1);
+  });
+
+  it("refresh HTTP 401 ends session immediately with NO network retry", async () => {
+    server.use(
+      http.get("/api/v1/auth/me", () =>
+        HttpResponse.json(
+          { error: { code: "authentication_required", message: "Expired.", details: {} } },
+          { status: 401 },
+        ),
+      ),
+      http.post("/api/v1/auth/refresh", () =>
+        HttpResponse.json(
+          { error: { code: "authentication_required", message: "Invalid refresh token.", details: {} } },
+          { status: 401 },
+        ),
+      ),
+    );
+    const lost = vi.fn();
+    setSessionLostHandler(lost);
+    const flaky = flakyRefresh(0); // no injected network failures — pure HTTP path
+    try {
+      await expect(apiJson("/api/v1/auth/me")).rejects.toBeInstanceOf(ApiError);
+    } finally {
+      flaky.spy.mockRestore();
+    }
+    expect(flaky.getRefreshCalls()).toBe(1); // fail-closed: definitive 401 never retried
+    expect(lost).toHaveBeenCalledTimes(1);
+  });
+});
