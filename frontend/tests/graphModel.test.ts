@@ -64,9 +64,10 @@ describe("graph model (P5-06)", () => {
     const flow = buildFlowGraph(payload);
     const pos = Object.fromEntries(flow.nodes.map((n) => [n.id, n.position]));
     expect(pos.a).toEqual({ x: 350, y: 180 }); // root fixed
-    // b and c are depth-1 → same radius from the root centre.
+    // b is depth-1; c hangs off b → depth-2 ring at twice the radius.
     const r = (id: string) => Math.hypot(pos[id].x - 350, pos[id].y - 180);
-    expect(Math.round(r("b"))).toBe(Math.round(r("c")));
+    expect(Math.round(r("b"))).toBe(120);
+    expect(Math.round(r("c"))).toBe(240);
     // Same input → identical output (no randomness between renders).
     const again = buildFlowGraph(payload);
     expect(again.nodes.map((n) => n.position)).toEqual(flow.nodes.map((n) => n.position));

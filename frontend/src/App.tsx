@@ -10,6 +10,9 @@ import { TokensPage } from "./pages/TokensPage";
 import { ActorsPage } from "./pages/ActorsPage";
 import { ActorDetailPage } from "./pages/ActorDetailPage";
 import { RelationshipsPage } from "./pages/RelationshipsPage";
+import { TargetingPage } from "./pages/TargetingPage";
+import { TimelinePage } from "./pages/TimelinePage";
+import { VulnerabilitiesPage } from "./pages/VulnerabilitiesPage";
 import { ReportsPage } from "./pages/ReportsPage";
 
 /**
@@ -35,6 +38,9 @@ export function App({ initialEntries }: { initialEntries?: string[] }) {
           <Route path="/actors/:actorId" element={<ActorDetailPage />} />
           <Route path="/reports" element={<ReportsPage />} />
           <Route path="/relationships" element={<RelationshipsPage />} />
+          <Route path="/timeline" element={<TimelinePage />} />
+          <Route path="/targeting" element={<TargetingPage />} />
+          <Route path="/vulnerabilities" element={<VulnerabilitiesPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/admin/tokens" element={<TokensPage />} />
         </Route>

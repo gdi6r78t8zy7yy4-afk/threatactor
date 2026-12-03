@@ -120,8 +120,8 @@ describe("dashboard grid (P5-05)", () => {
     );
 
     renderApp("/");
-    const pendingTile = await within(screen.getByRole("heading", { name: "Pending Relationships" })
-      .closest("[data-widget]") as HTMLElement).findByText(/3/);
+    const heading = await screen.findByRole("heading", { name: "Pending Relationships" });
+    const pendingTile = await within(heading.closest("[data-widget]") as HTMLElement).findByText(/3/);
     expect(pendingTile).toBeTruthy();
 
     await u.click(screen.getByRole("button", { name: /remove Pending Relationships/i }));
@@ -216,11 +216,11 @@ describe("dashboard grid (P5-05)", () => {
 
   it("empty feeds render empty states", async () => {
     authed();
+    baseHandlers();
     server.use(
       http.get("/api/v1/dashboard/layout", () => HttpResponse.json({ layout: [{ widget_key: "recent-campaigns", x: 0, y: 0, w: 4, h: 3 }], version: 1 })),
       http.get("/api/v1/campaigns", () => HttpResponse.json({ total: 0, items: [] })),
     );
-    baseHandlers();
 
     renderApp("/");
     const campaigns = await screen.findByRole("heading", { name: "Recent Campaigns" });

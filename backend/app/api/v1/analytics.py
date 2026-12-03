@@ -22,7 +22,8 @@ async def get_targeting_summary(
     _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
     engine: AsyncEngine = Depends(get_engine),
 ) -> TargetingSummary:
-    return TargetingSummary.model_validate(await analytics_service.targeting_summary(engine, sector))
+    body = await analytics_service.targeting_summary(engine, sector)
+    return TargetingSummary.model_validate(body)
 
 
 @router.get("/analytics/top-actors", response_model=TopActorsResponse)

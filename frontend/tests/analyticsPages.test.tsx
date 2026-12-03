@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 
 import { server } from "./server";
@@ -33,6 +33,10 @@ function authed() {
     ),
   );
 }
+
+beforeEach(() => {
+  mocks.setOptionCalls.length = 0; // the hoisted mock is module-level — isolate per test
+});
 
 function lastOption(): Record<string, unknown> {
   return mocks.setOptionCalls[mocks.setOptionCalls.length - 1];
@@ -88,8 +92,9 @@ describe("targeting map page (P5-07)", () => {
       { name: "Russia", value: 2 },
       // ZZ has no GeoJSON feature — it must NOT appear as a phantom region…
     ]);
-    // …but the analyst is told, explicitly.
-    expect(await screen.findByText(/ZZ/)).toBeInTheDocument();
+    // …but the analyst is told, explicitly (the alert — not just the fallback chip list).
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/ZZ/);
 
     await u.selectOptions(await screen.findByLabelText(/sector filter/i), "Media");
 

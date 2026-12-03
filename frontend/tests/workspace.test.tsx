@@ -78,7 +78,8 @@ describe("actor workspace tabs (P5-06)", () => {
     await openTab("Relationships");
     await screen.findByText("Op Nightfall");
     expect(document.querySelector(".react-flow")).not.toBeNull();
-    expect(screen.getByText("Peer B")).toBeInTheDocument();
+    // React Flow renders a measurement copy of each node — query all instances.
+    expect(screen.getAllByText("Peer B").length).toBeGreaterThan(0);
     // A shows 1 of 2 (hidden 1), C1 shows 2 of 7 (hidden 5) → M = 3 rendered + 6 hidden = 9.
     expect(await screen.findByRole("status", { name: /truncat/i })).toHaveTextContent(/showing 3 of 9/i);
   });

@@ -19,7 +19,9 @@ import {
 import { expandEntityGraph, getActorGraph } from "../api/graph";
 import { listAttributionStatements } from "../api/attribution";
 import { reviewRelationship } from "../api/relationships";
-import { listTechniqueMappings } from "../api/techniques";
+import {
+  getAttackMatrix, listTechniqueMappings, type TechniqueMappingRow,
+} from "../api/techniques";
 import { qk } from "../api/queryKeys";
 import { useSession } from "../auth/session";
 import { EmptyView, ErrorView, LoadingView } from "../components/StateViews";
@@ -144,17 +146,128 @@ function OverviewPanel({ actor }: { actor: ActorDetail }) {
   );
 }
 
+const CHANNEL_STYLE: Record<string, string> = {
+  // Colour supports the label but never replaces it — channels are always spelled out.
+  observed: "bg-emerald-950 text-emerald-400",
+  inferred: "bg-violet-950 text-violet-400",
+};
+
+function MappingDetail({ mappings }: { mappings: TechniqueMappingRow[] }) {
+  return (
+    <section aria-label="mapping details" className="space-y-2">
+      <h3 className="text-sm font-semibold text-slate-200">Mapping details</h3>
+      {mappings.map((m) => (
+        <div key={m.id} className="rounded border border-slate-800 bg-slate-900 p-2 text-sm">
+          <p className="text-slate-100">
+            <span className="font-mono text-xs text-slate-500">{m.technique_id}</span>{" "}
+            {m.technique_name} · tactic {m.tactic}
+          </p>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+            {/* basis is stated in words — the matrix colour channel is provenance, not confidence */}
+            <span className="rounded bg-slate-800 px-1.5 py-0.5">{m.inference_basis}</span>
+            {m.stale && (
+              <span className="rounded bg-amber-950 px-1.5 py-0.5 text-amber-400">stale</span>
+            )}
+            <span>evidence: {m.evidence_ids.length}</span>
+            <span>
+              seen: {m.first_seen ? new Date(m.first_seen).toLocaleDateString() : "—"} →{" "}
+              {m.last_seen ? new Date(m.last_seen).toLocaleDateString() : "—"}
+            </span>
+          </p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function TechniquesPanel({ actorId }: { actorId: string }) {
-  const q = useQuery({
+  const [view, setView] = useState<"list" | "matrix">("list");
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const mappingsQ = useQuery({
     queryKey: qk.actor.mappings(actorId),
     queryFn: () => listTechniqueMappings(actorId),
   });
-  if (q.isPending) return <LoadingView label="Loading technique mappings…" />;
-  if (q.isError) return <ErrorView error={q.error} />;
-  if (q.data.items.length === 0) return <EmptyView label="No technique mappings yet." />;
+  const matrixQ = useQuery({
+    queryKey: qk.actor.matrix(actorId),
+    queryFn: () => getAttackMatrix(actorId),
+    enabled: view === "matrix", // lazy — only fetched once the analyst opens the matrix
+  });
+
+  if (mappingsQ.isPending) return <LoadingView label="Loading technique mappings…" />;
+  if (mappingsQ.isError) return <ErrorView error={mappingsQ.error} />;
+
+  const toggle = (
+    <button
+      type="button"
+      onClick={() => setView(view === "list" ? "matrix" : "list")}
+      aria-label={view === "list" ? "Show matrix" : "Show list"}
+      className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+    >
+      {view === "list" ? "Show matrix" : "Show list"}
+    </button>
+  );
+
+  if (view === "matrix") {
+    if (matrixQ.isPending) return <LoadingView label="Loading ATT&CK matrix…" />;
+    if (matrixQ.isError) return <ErrorView error={matrixQ.error} />;
+    const tactics = matrixQ.data.tactics;
+
+    return (
+      <section aria-label="techniques" className="space-y-3">
+        {toggle}
+        {tactics.length === 0 ? (
+          <EmptyView label="No technique mappings in the matrix yet." />
+        ) : (
+          <div role="region" aria-label="Attack matrix (ATT&CK)" className="flex gap-3 overflow-x-auto pb-2">
+            {tactics.map((t) => (
+              <div key={t.tactic} className="w-56 shrink-0 space-y-1.5">
+                <h3 className="text-xs font-semibold uppercase text-slate-400">{t.tactic}</h3>
+                {t.techniques.map((cell) => (
+                  <button
+                    key={cell.technique_id}
+                    type="button"
+                    aria-label={`${cell.technique_name} — ${cell.mapping_count} mappings`}
+                    onClick={() => setSelected(cell.technique_id)}
+                    className={`w-full rounded border p-2 text-left text-xs hover:border-sky-600 ${
+                      selected === cell.technique_id
+                        ? "border-sky-500 bg-slate-800"
+                        : "border-slate-800 bg-slate-900"
+                    }`}
+                  >
+                    <span className="block font-mono text-[10px] text-slate-500">
+                      {cell.technique_id}
+                      {cell.deprecated ? " · deprecated" : ""}
+                    </span>
+                    <span className="block text-slate-100">{cell.technique_name}</span>
+                    <span className="mt-1 flex gap-1">
+                      {/* two-channel encoding: provenance words, never confidence tiers */}
+                      {cell.channels.map((ch) => (
+                        <span key={ch} className={`rounded px-1.5 py-0.5 ${CHANNEL_STYLE[ch]}`}>
+                          {ch}
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+        {selected && (
+          <MappingDetail
+            mappings={mappingsQ.data.items.filter((m) => m.technique_id === selected)}
+          />
+        )}
+      </section>
+    );
+  }
+
+  if (mappingsQ.data.items.length === 0) return <EmptyView label="No technique mappings yet." />;
   return (
     <section aria-label="techniques" className="space-y-1">
-      {q.data.items.map((m) => (
+      {toggle}
+      {mappingsQ.data.items.map((m) => (
         <div key={m.id} className="flex items-center justify-between rounded border border-slate-800 bg-slate-900 p-2 text-sm">
           <span>
             <span className="font-mono text-xs text-slate-500">{m.technique_id}</span>{" "}

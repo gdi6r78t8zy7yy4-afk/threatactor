@@ -60,6 +60,15 @@ export function ShellLayout() {
             <Link to="/relationships" className="text-sky-400 hover:text-sky-300">
               Relationships
             </Link>
+            <Link to="/timeline" className="text-sky-400 hover:text-sky-300">
+              Timeline
+            </Link>
+            <Link to="/targeting" className="text-sky-400 hover:text-sky-300">
+              Targeting
+            </Link>
+            <Link to="/vulnerabilities" className="text-sky-400 hover:text-sky-300">
+              Vulns
+            </Link>
             <Link to="/runs" className="text-sky-400 hover:text-sky-300">
               Ingestion
             </Link>

@@ -54,7 +54,7 @@ describe("relationship review queue (P5-05)", () => {
     const seen = queueHandler();
     renderApp("/relationships");
 
-    await screen.findByText(/attributed_to/);
+    await screen.findAllByText(/attributed_to/);
     expect(seen.qs).toContain("review_state=pending");
     expect(screen.getAllByText(/rule:co-occurrence/).length).toBeGreaterThan(0);
   });
@@ -72,7 +72,7 @@ describe("relationship review queue (P5-05)", () => {
     );
 
     renderApp("/relationships");
-    await screen.findByText(/attributed_to/);
+    await screen.findAllByText(/attributed_to/);
 
     const acceptButtons = await screen.findAllByRole("button", { name: /accept/i });
     await u.click(acceptButtons[0]);
@@ -94,7 +94,7 @@ describe("relationship review queue (P5-05)", () => {
     );
 
     renderApp("/relationships");
-    await screen.findByText(/attributed_to/);
+    await screen.findAllByText(/attributed_to/);
 
     const rejectButtons = await screen.findAllByRole("button", { name: /reject/i });
     await u.click(rejectButtons[0]);
@@ -107,7 +107,7 @@ describe("relationship review queue (P5-05)", () => {
     queueHandler();
     renderApp("/relationships");
 
-    await screen.findByText(/attributed_to/);
+    await screen.findAllByText(/attributed_to/);
     expect(screen.queryByRole("button", { name: /accept/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /reject/i })).not.toBeInTheDocument();
   });

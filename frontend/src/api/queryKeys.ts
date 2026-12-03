@@ -32,7 +32,11 @@ export const qk = {
       ["actor", id, "assessments", includeSuperseded] as const,
     graph: (id: string, depth: number) => ["actor", id, "graph", depth] as const,
     mappings: (id: string) => ["actor", id, "technique-mappings"] as const,
+    matrix: (id: string) => ["actor", id, "attack-matrix"] as const,
   },
+  campaignTimeline: ["campaign-timeline"] as const,
+  targeting: (sector: string | null) => ["targeting-summary", sector] as const,
+  vulnerabilities: (f: Record<string, unknown>) => ["vulnerabilities", f] as const,
   attribution: {
     all: ["attribution-statements"] as const,
     list: (actorId: string) => ["attribution-statements", actorId] as const,

@@ -24,3 +24,21 @@ export function listTechniqueMappings(
     `/api/v1/actors/${actorId}/technique-mappings`,
   );
 }
+
+export interface MatrixCell {
+  technique_id: string;
+  technique_name: string;
+  /** Provenance channels — deliberately NOT the confidence ramp. */
+  channels: ("observed" | "inferred")[];
+  mapping_count: number;
+  deprecated: boolean;
+}
+
+export interface AttackMatrix {
+  actor_id: string;
+  tactics: { tactic: string; techniques: MatrixCell[] }[];
+}
+
+export function getAttackMatrix(actorId: string): Promise<AttackMatrix> {
+  return apiJson<AttackMatrix>(`/api/v1/actors/${actorId}/attack-matrix`);
+}
