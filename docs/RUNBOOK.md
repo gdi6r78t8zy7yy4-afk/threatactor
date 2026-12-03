@@ -27,6 +27,10 @@ make migrate             # alembic upgrade head — runs INSIDE the api containe
 make seed-demo           # fictional demo users/actors/campaigns (idempotent)
 ```
 
+> **After adding a NEW migration:** the image bakes `migrations/`, so rebuild first —
+> `docker compose build api worker && docker compose up -d api worker` — then `make migrate`.
+> Without the rebuild, alembic inside the container only sees the old asset set (silent no-op).
+
 `make seed-demo` creates one user per role plus fictional content so dashboards/graphs render:
 
 | email | role | password |
@@ -173,7 +177,7 @@ never commit or log them. Public feeds use their published endpoints. Every run 
 | Login 429 after repeated failures | Auth rate limiting per email+window — wait for window expiry or clear `login:rl:*` keys in redis | by design |
 | No recent dumps despite `backups` profile | Sidecar not running (`docker compose --profile backups ps`) or pg_dump failed — check `docker compose logs backups`; run drill manually meanwhile | KI-020 mitigated, open (no alerting) |
 | Session cookie captured / token replay window | Access tokens are short-lived but there is a bounded rebinding window for stolen cookies; ports bind 127.0.0.1 only, so exploitation needs local access | KI-019 accepted risk (P7-05 triage) |
-| `partition ... has no partition` insert errors on audit writes after ~2027-12 | audit_log partitions end 2027-12 — add future partitions before then: create a migration adding `PARTITION OF audit_log FOR VALUES FROM (...) TO (...)`, or switch the table to pg_partman. Do NOT drop old partitions blindly (audit retention) | KI-005 open, scheduled pre-2027-12 |
+| Audit/collection_run rows piling into `*_default` partition after 2027-12 | Automated since P8-01: worker cron calls `ensure_future_partitions(3)` daily (03:15 UTC). Manual catch-up if the worker was down for months: `SELECT ensure_future_partitions(N);`. Inserts NEVER failed — DEFAULT partitions absorb them; check with `SELECT count(*) FROM audit_log_default` growth | KI-005 closed P8-01 |
 | Refresh rate limiting ineffective/wrong when behind a proxy | Limiter keys on socket IP; behind any proxy all requests share one key — terminate XFF at a trusted proxy and deploy per-instance limiters first | KI-007 accepted for single-host MVP |
 | `duplicate key value violates unique constraint` on ingest retry | Connector idempotency keys working as intended — inspect the `collection_run`, do not delete constraints | by design |
 | Redis "database index out of range" in tests | Test suites use per-module DB indexes; compose redis runs `--databases 32` — keep that flag if recreating | fixed P5-04 |

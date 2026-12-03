@@ -97,6 +97,8 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P7-05 Playwright smoke vs live seeded stack | `npm run test:e2e` ×2 (pre/post logging changes) | E2E:0 — 4 passed; stale session-summary assertion replaced with current-shell check |
 | 2026-12-03 | P7-05 KI-fix tests (logging + backup sidecar contracts) | `pytest tests/test_logging.py tests/test_backup_drill.py -q` | red 6f66c0f/d2217c3 → green; live verification: worker single-emission, uvicorn JSON logs, first sidecar dump valid |
 | 2026-12-03 | P7-05 KI-008 assertion teeth | mutation check — revoke audit write removed → test fails; restored → passes | failed then passed as expected |
+| 2026-12-03 | P8-01 partition maintenance (integration tier) | `pytest tests/test_partition_maintenance.py -q` | red 5 failed → green 5 passed; live dev-DB probe: row dated 2031-06 routed to audit_log_2031_06 not DEFAULT |
+| 2026-12-03 | P8-01 full regression + gates | `pytest -q`; ruff check app scripts tests; mypy app; bandit | backend 665 passed; RUFF/MYPY/BANDIT:0 echoed |
 
 ## History
 - 2026-12-01 File created.

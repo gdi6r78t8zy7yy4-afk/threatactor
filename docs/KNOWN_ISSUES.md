@@ -42,12 +42,16 @@ P1-03 baseline has no relationship table yet; the schema-level "rule-created row
 suspected" CHECK (ARCHITECTURE §4) lands with that table. CHECK-constraint test pattern is
 established now via ck_api_tokens_expiry_after_creation — Phase 4 must reuse it.
 
-## KI-005 — audit_log partition window expires 2027-12 (Minor, Open)
+## KI-005 — audit_log partition window expires 2027-12 (Closed 2026-12-03)
 
-P7-05 DECISION: remains open (Minor until 2027-12). Operational mitigation recorded — docs/RUNBOOK.md §Common failures now carries the partition-extension procedure; schedule before mid-2027.
-Baseline pre-creates monthly partitions through 2027-12; afterwards rows fall to the DEFAULT
-partition (no data loss, degraded pruning). Needs a recurring extension job — schedule with
-P1-07 (CI/maintenance tooling) or Phase 7 ops hardening.
+CLOSED P8-01. Wording correction (honest): the original text implied inserts would fail after
+2027-12 — they never will, because 0002/0005 created DEFAULT catch-all partitions. The real risk
+was silent accumulation into the default partition (index bloat, lost pruning). Fix: migration
+0022 adds idempotent `ensure_future_partitions(months_ahead)` covering BOTH audit_log and
+collection_run; the arq worker calls it daily at 03:15 UTC (first real cron job — see KI-016
+progress note in HANDOVER). Live proof on dev DB: probe row dated 2031-06 routed to explicit
+`audit_log_2031_06`, not the default partition.
+
 
 ## KI-006 — users.updated_at not auto-maintained (Minor, Accepted 2026-12-03)
 
