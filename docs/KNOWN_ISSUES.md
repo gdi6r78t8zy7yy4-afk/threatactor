@@ -120,6 +120,13 @@ dependencies (react-grid-layout, @xyflow/react, echarts). Backend work is unaffe
 full Phase 5 backend (P5-01..P5-04) shipped during the outage. No workaround attempted:
 pushing or installing through untrusted relays would violate provenance/security rules.
 
+## KI-020 — No automated backup schedule; RPO is manual-trigger only (Major, Open)
+`scripts/backup-drill.sh` proves dump→restore integrity on demand, but nothing schedules it.
+Worst-case data loss equals time since the last manual dump — potentially unbounded. Proper fix:
+nightly `pg_dump` to durable storage + weekly automated drill wired into CI or cron, with alerting
+on non-zero exit. Deliberately left open at P7 close-out rather than shipping half-automated infra;
+docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
+
 ## KI-019 — SSRF cap resolves DNS at validation; connect-time re-resolution leaves a rebinding window (Minor, Open)
 `safe_http_url` resolves the target hostname and vetoes private/link-local/metadata addresses
 before the request is issued, and every redirect hop is revalidated. But httpx performs its own

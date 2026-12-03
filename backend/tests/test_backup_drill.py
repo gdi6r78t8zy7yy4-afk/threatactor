@@ -20,7 +20,7 @@ from pathlib import Path
 
 import asyncpg
 import pytest
-from db_utils import dsn, env_file_value, fresh_database, pg_params, seed_users
+from db_utils import env_file_value, fresh_database, pg_params, seed_users
 
 pytestmark = pytest.mark.integration
 
@@ -67,7 +67,8 @@ def bk_db() -> Iterator[str]:
 
 def _run_drill(*args: str, skip_dump: bool = False) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.update({k: env_file_value(k) for k in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")})
+    keys = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+    env.update({k: env_file_value(k) for k in keys})
     if skip_dump:
         env["SKIP_DUMP"] = "1"
     return subprocess.run(
