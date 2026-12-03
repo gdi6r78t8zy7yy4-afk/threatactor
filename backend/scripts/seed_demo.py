@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Demo data seeder — gives a fresh install something to look at (P7-04).
 
-Usage:  python scripts/seed_demo.py          (DATABASE_URL must be set; compose sets it)
+Usage:  DEMO_PASSWORD=... python scripts/seed_demo.py   (DATABASE_URL must be set; compose sets it)
+
+DEMO_PASSWORD is REQUIRED — there is deliberately no committed default (KI-010). `make seed-demo`
+generates a random one and prints it once. Re-running with a different password force-sets the
+new password on existing demo users so per-run seeded stacks stay loginable.
 
 Creates one demo user per role plus fictional actors/campaigns/relationships so the
 dashboard and graph views render real shapes out of the box. Idempotent — safe to run
@@ -23,9 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo-root/backen
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 
-from app.services.auth_service import create_user  # noqa: E402
-
-DEMO_PASSWORD = "Demo-Only-Pw1!"  # public, documented in docs/RUNBOOK.md — demo DBs only
+from app.services.auth_service import create_user, hash_password  # noqa: E402
 
 USERS: list[tuple[str, str, str]] = [
     ("demo-admin@acme.example", "admin", "GREEN"),
@@ -78,7 +80,7 @@ RELATIONSHIPS: list[tuple[str, str, str, str, str]] = [
 ]
 
 
-async def seed(database_url: str) -> None:
+async def seed(database_url: str, demo_password: str) -> None:
     engine = create_async_engine(database_url)
     try:
         users: dict[str, str] = {}  # email -> id
@@ -91,10 +93,19 @@ async def seed(database_url: str) -> None:
                 if row is not None:
                     users[email] = str(row[0])
 
+        new_hash = hash_password(demo_password)
         for email, role, clearance in USERS:
             if email not in users:
                 users[email] = await create_user(
-                    engine, email, DEMO_PASSWORD, role=role, clearance=clearance)
+                    engine, email, demo_password, role=role, clearance=clearance)
+            else:
+                # Force-set (KI-010): per-run random passwords from e2e/clean-clone must apply
+                # to rows seeded by an earlier run — idempotency covers content, not secrets.
+                async with engine.begin() as conn:
+                    await conn.execute(
+                        text("UPDATE users SET password_hash = :h WHERE id = CAST(:i AS uuid)"),
+                        {"h": new_hash, "i": users[email]},
+                    )
 
         actors: dict[str, str] = {}  # name -> id
         async with engine.begin() as conn:
@@ -195,12 +206,21 @@ def main() -> int:
     if not url:
         print("seed_demo: DATABASE_URL is required", file=sys.stderr)
         return 2
+    demo_password = os.environ.get("DEMO_PASSWORD", "")
+    if not demo_password:
+        print(
+            "seed_demo: DEMO_PASSWORD is required — there is no committed default (KI-010).\n"
+            "  e.g.  DEMO_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')"
+            " make seed-demo",
+            file=sys.stderr,
+        )
+        return 2
 
-    asyncio.run(seed(url))
+    asyncio.run(seed(url, demo_password))
     print(f"seed_demo: demo content ensured ({len(USERS)} users, {len(ACTORS)} actors,"
           f" {len(CAMPAIGNS)} campaigns, {len(RELATIONSHIPS)} relationships)")
-    print(f"seed_demo: DEMO credentials only — e.g. demo-analyst@acme.example /"
-          f" {DEMO_PASSWORD} (never use outside a demo DB)")
+    print("seed_demo: DEMO credentials only — log in as demo-admin|demo-analyst|demo-reader"
+          "@acme.example with the DEMO_PASSWORD you supplied (never use outside a demo DB)")
     return 0
 
 

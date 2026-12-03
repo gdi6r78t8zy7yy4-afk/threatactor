@@ -126,7 +126,7 @@ The final phase's value was mostly in what full-system verification *caught*, no
 ```bash
 cp .env.example .env && make api worker   # stack; then:
 make migrate && make seed-demo            # fresh DB needs both before login works
-# demo logins: demo-{admin,analyst,reader}@acme.example / Demo-Only-Pw1! (never in production)
+# demo logins: demo-{admin,analyst,reader}@acme.example / password printed once by seed-demo (KI-010: nothing committed; never in production)
 docker compose --profile backups up -d    # automated dump capture (see RPO caveats)
 ```
 

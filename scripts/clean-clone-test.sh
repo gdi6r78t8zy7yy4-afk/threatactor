@@ -68,7 +68,8 @@ echo "postgres + redis healthy (api expected unhealthy until migrations land —
 step "make migrate"
 make migrate | tail -3 || { docker compose logs --tail=30 api; die "make migrate failed"; }
 
-step "make seed-demo"
+step "make seed-demo (per-run random password — KI-010: no committed default)"
+export DEMO_PASSWORD="$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')"
 make seed-demo | tail -2 || { docker compose logs --tail=30 api; die "seed-demo failed"; }
 
 wait_healthy api 180
@@ -80,7 +81,7 @@ echo "healthz + readyz: 200"
 step "login probe (demo-analyst) + actors list non-empty"
 JAR="$WORK/cookies.txt"
 curl -fsS -c "$JAR" -H 'Content-Type: application/json' \
-  -d '{"email":"demo-analyst@acme.example","password":"Demo-Only-Pw1!"}' \
+  -d "{\"email\":\"demo-analyst@acme.example\",\"password\":\"$DEMO_PASSWORD\"}" \
   "http://127.0.0.1:$API_PORT/api/v1/auth/login" >/dev/null || die "demo login failed"
 TOTAL=$(curl -fsS -b "$JAR" "http://127.0.0.1:$API_PORT/api/v1/actors?limit=5" \
   | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["items"]))')

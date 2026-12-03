@@ -35,12 +35,16 @@ make seed-demo           # fictional demo users/actors/campaigns (idempotent)
 
 | email | role | password |
 |---|---|---|
-| `demo-admin@acme.example` | admin | `Demo-Only-Pw1!` |
-| `demo-analyst@acme.example` | analyst | `Demo-Only-Pw1!` |
-| `demo-reader@acme.example` | reader | `Demo-Only-Pw1!` |
+| `demo-admin@acme.example` | admin | generated at seed time, printed once to stderr |
+| `demo-analyst@acme.example` | analyst | same run-time password for all three users |
+| `demo-reader@acme.example` | reader | (nothing is committed — KI-010) |
 
-These are **public demo credentials** — the seeder refuses to run when `ENVIRONMENT=production`.
-Never seed a production or internet-reachable database.
+Since P8-05 there is **no default demo password anywhere in the repo**. `make seed-demo`
+generates a random one when `DEMO_PASSWORD` is unset and prints it once; set
+`DEMO_PASSWORD=... make seed-demo` to choose your own. Re-running force-sets the new password
+on existing demo users, so re-seeding an old dev stack keeps it loginable. The seeder still
+refuses to run when `ENVIRONMENT=production`. Never seed a production or internet-reachable
+database.
 
 > Honest history: until P7-04 the backend image shipped neither `alembic.ini` nor
 > `migrations/`, so `make migrate` had **never worked** — every phase migrated via host-side
@@ -69,7 +73,8 @@ cloned eec3cb5
 === make migrate
 === make seed-demo
 seed_demo: demo content ensured (3 users, 4 actors, 2 campaigns, 3 relationships)
-seed_demo: DEMO credentials only — e.g. demo-analyst@acme.example / Demo-Only-Pw1! (never use outside a demo DB)
+seed_demo: DEMO credentials only — log in as demo-*@acme.example with the run-time password
+[transcript recorded pre-P8-05; seeder no longer echoes passwords and the old committed default is removed]
 === healthz/readyz green
 healthz + readyz: 200
 === login probe (demo-analyst) + actors list non-empty

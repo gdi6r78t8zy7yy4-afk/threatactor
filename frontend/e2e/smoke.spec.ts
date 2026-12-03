@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 
 // Live-stack smoke (P1-06): built SPA on :4173 with same-origin /api proxy to the real FastAPI
 // service. Users seeded by global-setup; no mocks anywhere in this suite.
-const PW = process.env.E2E_PASSWORD ?? "E2e-Sm0ke-Passw0rd!";
+const PW = process.env.E2E_PASSWORD;
+if (!PW) throw new Error("E2E_PASSWORD missing — specs must run through e2e/global-setup.ts");
 
 async function login(page: import("@playwright/test").Page, email: string, password: string) {
   await page.getByLabel("Email").fill(email);

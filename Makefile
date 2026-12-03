@@ -32,7 +32,9 @@ migrate: ## Apply migrations to the dev-stack Postgres
 	$(COMPOSE) exec -T api alembic upgrade head
 
 seed-demo: ## Seed fictional demo data into the dev-stack DB (refuses ENVIRONMENT=production)
-	$(COMPOSE) exec -T api python scripts/seed_demo.py
+	DEMO_PASSWORD="$${DEMO_PASSWORD:-$$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')}"; \
+	echo "demo password (one-time, not stored anywhere): $$DEMO_PASSWORD" >&2; \
+	export DEMO_PASSWORD; $(COMPOSE) exec -T -e DEMO_PASSWORD api python scripts/seed_demo.py
 
 # --- gates (order mirrors ci.yml; each blocks on failure) ---------------------
 

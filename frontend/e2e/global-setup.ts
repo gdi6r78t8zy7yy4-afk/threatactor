@@ -1,11 +1,15 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 // Dev-stack e2e prerequisites, run inside the running compose stack (api container has the app
 // code + DATABASE_URL/REDIS_URL). Requires `docker compose up -d` with an api image built from
 // current source. Password is dev-only and never logged.
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
-const E2E_PASSWORD = process.env.E2E_PASSWORD ?? "E2e-Sm0ke-Passw0rd!";
+// KI-010: random per-run password — no committed default anywhere. Exposed to specs via
+// process.env (workers inherit the env globalSetup runs in).
+const E2E_PASSWORD = process.env.E2E_PASSWORD ?? randomBytes(18).toString("base64url");
+process.env.E2E_PASSWORD = E2E_PASSWORD;
 
 function composeExec(args: string[], env: Record<string, string> = {}): string {
   return execFileSync("docker", ["compose", "exec", "-T", ...args], {
@@ -55,7 +59,7 @@ async def main():
 asyncio.run(main())`,
   ]);
 
-  // 3) Seed one user per role with the deterministic dev password. NOTE: `docker compose exec -T
+  // 3) Seed one user per role (password force-set on re-seed). NOTE: `docker compose exec -T
   // -e VAR` (no =value) forwards the caller's env value into the container without exposing it
   // in process argv; plain env merging would NOT reach the container.
   const out = composeExec(["-e", "SEED_PASSWORD", "api", "python", "-m", "app.cli", "seed-users"], {
