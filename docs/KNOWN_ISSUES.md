@@ -87,12 +87,18 @@ results through filter_by_clearance; P1-07 CI static check must flag service rea
 records without it. Authz manifest likewise covers only the current 8 auth-surface routes — new
 routes land as TBD and fail until declared (generator preserves existing expectations).
 
-## KI-010 — dev-only default E2E password committed (Minor, Accepted 2026-12-03)
+## KI-010 — dev-only default E2E password committed (Closed 2026-12-03)
 
-P7-05 ACCEPTED: default exists solely so local e2e runs without secret distribution; E2E_PASSWORD env override is honoured and CI never uses the dev stack. Production has no path that reads it.
-frontend/e2e defaults to `E2E_PASSWORD ?? "E2e-Sm0ke-Passw0rd!"` for local compose seeding only;
-overridable via env. Acceptable while the stack is localhost-bound; must be removed or vault-sourced
-before any non-local deployment (Phase 7 hardening).
+CLOSED P8-05. No password literal exists in any tracked file now — pinned by a static scan test
+(`tests/test_no_committed_secrets.py`) that walks `git ls-files` and hunts both historical
+literals (patterns assembled from fragments so the scanner itself stays clean). Mechanism:
+seed_demo.py REQUIRES DEMO_PASSWORD env (exit 2 with guidance otherwise) and force-sets it on
+existing demo users, so per-run random passwords keep re-seeded stacks loginable; `make seed-demo`
+generates a random one and prints it once when unset; clean-clone-test.sh and Playwright
+global-setup each generate their own per run (e2e exposes via process.env; smoke.spec fails fast
+if absent). Honest note: git HISTORY still contains the old literals — unavoidable for a local
+throwaway dev password, and the seeder's production refusal remains as defence in depth.
+
 
 ## KI-011 — any refresh failure ends the session immediately (Minor, Accepted 2026-12-03)
 
