@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-026 — Operational hardening: profile-gated backup sidecar; uvicorn logs through the JSON pipeline (P7-05)
+**Status:** Accepted (2026-12-03)
+**Context:** KI-020 (Major): dump capture was manual-trigger only. KI-001/002: uvicorn server logs (incl. ASGI tracebacks) bypassed the JSON formatter, and the worker's root-handler wiring double-emitted every arq line. Full-system verification found per-component habits had masked all three.
+**Decision:** (a) Backup capture automated as an **opt-in compose profile** (`--profile backups`) running pg_dump inside the same pinned postgres image — immediate + periodic dumps, atomic tmp→mv staging, count-based retention to a named volume; default stack unchanged. Drill automation, alerting and off-host copies deliberately NOT shipped — documented residual (KI-020 downgraded Minor). (b) uvicorn started with `--log-config uvicorn_log_config.json` shipped in the image so all server logs use JsonLogFormatter; worker drops basicConfig and blocks propagation on the arq tree. All three contracts pinned by tests.
+**Consequences:** RPO bounded to one dump interval when the profile runs, without forcing backup infra on every deployment; honest scope note that same-host dumps are not disaster recovery. Log output uniformly machine-parseable including tracebacks. Lesson recorded: `make ci` and clean-clone must run as full chains per phase — partial gate runs let drift accumulate silently.
+
 ## ADR-025 — Export formats share one block model; binary byte-determinism out of scope (P6-05)
 **Status:** Accepted (2026-12-03)
 **Context:** P6-04 shipped md/json export with a byte-stability contract. P6-05 adds docx/pdf and the acceptance says "same rendered content" — re-implementing section ordering, kind labels and reference formatting per format invites drift between formats, and naive byte-comparison determinism fails for binary containers (zip entry timestamps in docx; reportlab document IDs/dates in PDF) without contorting both libraries.
