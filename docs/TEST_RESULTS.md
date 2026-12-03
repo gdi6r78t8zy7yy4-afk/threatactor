@@ -79,6 +79,8 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P5-07 targeting sector filter (backend) | `pytest tests/test_analytics_feeds.py -q` | red 1 failed → green 6 passed; regression 622 passed — commits e2f0ae0/dd95028 |
 | 2026-12-03 | P5-07 timeline/choropleth/vulns/matrix UIs (frontend) | `npx vitest run tests/analyticsCharts.test.ts tests/analyticsPages.test.tsx tests/matrix.test.tsx`; full suite w/ coverage; `tsc --noEmit` | red 6 failed → green 13 passed; suite 79 passed; frontend_logic coverage 95.93% (floor 80%); tsc clean — commit 0cff1cf |
 | 2026-12-03 | P5-05..07 quality gates | `ruff check app tests scripts`; `mypy app`; `bandit -q -r app` (exit codes echoed per KI-018) | RUFF:0 (after E501 fix in-cycle); MYPY:0 (81 files); BANDIT:0; coverage gate PASS overall 93.88 / services 91.61 / connectors 94.25 |
+| 2026-12-03 | P6-05 docx/pdf export (API + service tier) | `pytest tests/test_reports.py -q` | red 3 failed → green 12 passed; docx parsed back via python-docx, pdf magic+media type, draft loop covers md/json/docx/pdf — commits 4ef1bcc/db749d2 |
+| 2026-12-03 | P6-05 quality gates + regression | `pytest -q`; `ruff check app tests scripts`; `mypy app`; `bandit -q -r app` (exit codes echoed per KI-018) | 624 passed; RUFF:0 MYPY:0 BANDIT:0; coverage gate PASS overall 93.89 / services 91.73 |
 
 ## History
 - 2026-12-01 File created.

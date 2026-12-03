@@ -4,6 +4,12 @@ Format: title · status · context · decision · consequences. Newest first.
 
 ---
 
+## ADR-025 — Export formats share one block model; binary byte-determinism out of scope (P6-05)
+**Status:** Accepted (2026-12-03)
+**Context:** P6-04 shipped md/json export with a byte-stability contract. P6-05 adds docx/pdf and the acceptance says "same rendered content" — re-implementing section ordering, kind labels and reference formatting per format invites drift between formats, and naive byte-comparison determinism fails for binary containers (zip entry timestamps in docx; reportlab document IDs/dates in PDF) without contorting both libraries.
+**Decision:** `export_blocks(report)` is the single content model — TLP banner value, title, ordered sections with kind labels, text and resolved references. All four renderers serialise these blocks; format code contains layout only. Determinism contract: md/json remain byte-identical (unchanged); docx/pdf are asserted structurally (parsed-back content equality across renders) because container metadata is not part of the analytical record.
+**Consequences:** A renderer that drops or reorders content fails the block-model test, not a format-specific string diff. PDF text extraction in tests would need another dependency for marginal gain — magic bytes + shared blocks + full docx parse cover the contract; documented as such rather than silently skipped.
+
 ## ADR-024 — TLP export boundary enforced at three points with one comparator (P6-03)
 **Status:** Accepted (2026-12-02)
 **Context:** Reports cite evidence whose TLP marking can be higher than the report's own, and evidence can be reclassified after a report is drafted. A single check at write time cannot cover drift; checks scattered across render paths invite ad-hoc string compares of marking names.

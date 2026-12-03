@@ -70,7 +70,7 @@ cycle guard), ATT&CK matrix w/ two-channel encoding (observed/inferred ≠ confi
 timeline, targeting map via **ECharts geo** (MapLibre deferred — revisit Phase 7), vuln overview, collection status.
 Acceptance: real DB data · filters/drill-down work · truncation always surfaced · loading/error/empty states · Playwright smoke green.
 
-## Phase 6 — Reporting · IN PROGRESS — P6-01..P6-04 + P6-06 DONE (2026-12-02); P6-05 PDF/DOCX blocked (KI-017 pip egress)
+## Phase 6 — Reporting · DONE (2026-12-03) — P6-01..P6-06 complete; docx/pdf export on shared block model (ADR-025); TLP boundary suite green
 
 Strategic/operational/tactical generation from live data, templates, PDF+DOCX export, references preserved,
 fact/claim/assessment/hypothesis labelling, confidence statements, **TLP export-boundary enforcement** (report at

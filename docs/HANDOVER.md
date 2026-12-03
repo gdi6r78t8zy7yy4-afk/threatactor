@@ -1,4 +1,4 @@
-# Handover — Phases 5 + 6 nearly complete; P6-05 export deps outstanding (2026-12-03)
+# Handover — Phases 5 and 6 complete; Phase 7 hardening next (2026-12-03)
 
 Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 `docs/TEST_RESULTS.md`. All reviews/acceptances are self-reviewed per ADR-013.
@@ -13,6 +13,7 @@ Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 | 3 — Ingestion | DONE — connector core + ATT&CK v20 / CISA KEV+advisories / NVD+EPSS / MISP / TAXII foundation; merge queue; health UI |
 | 4 — Analytical engine | DONE — technique mappings, campaigns, relationship core + registry, correlation scan, diamond/killchain, attribution statements, weight-set scoring (KI-014 closed) |
 | 5 — Visualisation | DONE — backend (graph/matrix/analytics feeds, widget registry + layout persistence) + frontend (P5-05 dashboard grid, P5-06 actor workspace w/ xyflow canvas, P5-07 matrix/timeline/targeting/vuln UIs). KI-017 egress outage resolved |
+| 6 — Reporting | DONE — report domain/lifecycle w/ publish freeze, reference integrity, TLP export boundary (ADR-024 suite), md/json/docx/pdf export on shared block model (ADR-025), reports list + builder UI |
 
 ## Phase 5 backend close-out (P5-01..P5-04)
 
@@ -85,15 +86,16 @@ pending edges dashed + in-place review) and P5-07 (two-channel ATT&CK matrix wit
 campaign timeline, targeting choropleth with server-side sector filter and explicit unmapped-code
 warning over a bundled world GeoJSON, vuln overview table) are DONE with full red→green evidence.
 
-P6-01..P6-04 + P6-06 remain DONE from 2026-12-02 (see below). Only P6-05 PDF/DOCX export is open —
-pip egress must be re-proven first, then python-docx + reportlab per KI-017 note.
+P6-05 DONE 2026-12-03 (red 4ef1bcc → green db749d2): docx/pdf renderers on the shared export_blocks() model, sharing the
+published-only gate and TLP-filtered read path — **Phase 6 is complete**.
 
 Health at this checkpoint: backend 622 passed; authz manifest 78 routes, matrix 319 passed; ruff /
 mypy (exit-code verified) / bandit clean; coverage gate PASS (overall 93.88, services 91.61,
 connectors 94.25). Frontend 79 vitest passed, tsc clean, logic coverage 95.93%.
 
-Next in order: P6-05 export deps → Phase 6 close-out (roadmap + test report + handover refresh) →
-Phase 7 hardening.
+Health after P6-05: backend 624 passed; ruff/mypy/bandit exit-code-verified clean; coverage gate PASS
+(overall 93.89, services 91.73). Next in order: Phase 7 hardening — authz matrix audit, SSRF/injection/XSS
+probes, perf/indexes, backup/restore drill, runbooks; revisit MapLibre decision there.
 
 ## Phase 6 progress (2026-12-02, superseded by section above except as history)
 
