@@ -108,7 +108,11 @@ P3-07 `POST /collection-runs/{name}/trigger` awaits the full collection inside t
 gateway timeouts. Move execution to the arq worker queue when Phase 4/6 worker work lands —
 the registry + runner boundary makes this a transport swap, not a redesign.
 
-## KI-017 — Host DNS egress outage blocks git push and npm installs (Major, Open)
+## KI-017 — Host DNS egress outage blocks git push and npm installs (Resolved, 2026-12-03)
+RESOLVED 2026-12-03: DNS resolution recovered. All local commits pushed to GitHub (`git push origin main`),
+npm registry reachable — react-grid-layout/@xyflow/react/echarts installed and P5-05..P5-07 shipped.
+pip egress for P6-05 export deps not yet re-proven; verify before starting that task. Original note below:
+
 Since 2026-12-02 evening the host cannot resolve any external hostname (`github.com`,
 `registry.npmjs.org`). Consequences: all commits since P3-04 green are local-only (retry
 automation every 15 min), and Phase 5 frontend tasks P5-05..P5-07 cannot install their new

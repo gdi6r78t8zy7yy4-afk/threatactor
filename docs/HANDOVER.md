@@ -1,4 +1,4 @@
-# Handover — Phase 5 backend complete, frontend blocked (2026-12-02)
+# Handover — Phases 5 + 6 nearly complete; P6-05 export deps outstanding (2026-12-03)
 
 Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 `docs/TEST_RESULTS.md`. All reviews/acceptances are self-reviewed per ADR-013.
@@ -12,7 +12,7 @@ Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 | 2 — Actor management | DONE — actor/evidence/assessment domain + APIs + UI, supersede lineage, protected scopes |
 | 3 — Ingestion | DONE — connector core + ATT&CK v20 / CISA KEV+advisories / NVD+EPSS / MISP / TAXII foundation; merge queue; health UI |
 | 4 — Analytical engine | DONE — technique mappings, campaigns, relationship core + registry, correlation scan, diamond/killchain, attribution statements, weight-set scoring (KI-014 closed) |
-| 5 — Visualisation | IN PROGRESS — backend DONE (P5-01 graph feed, P5-02 matrix feed, P5-03 analytics feeds, P5-04 widget registry + layout persistence); P5-05..07 frontend blocked on npm egress (KI-017) |
+| 5 — Visualisation | DONE — backend (graph/matrix/analytics feeds, widget registry + layout persistence) + frontend (P5-05 dashboard grid, P5-06 actor workspace w/ xyflow canvas, P5-07 matrix/timeline/targeting/vuln UIs). KI-017 egress outage resolved |
 
 ## Phase 5 backend close-out (P5-01..P5-04)
 
@@ -75,19 +75,34 @@ Open minors: KI-015 (coverage measurement only), KI-016 (CI PR-side baseline dow
 Git push to GitHub blocked by host DNS outage since P3-04 green; retry automation reschedules
 every 15 min. All Phase 3 close-out + all of Phase 4 is committed locally and safe.
 
-## Phase 6 progress (2026-12-02, in flight)
+## Phase 5 frontend + Phase 6 progress (2026-12-03)
+
+Egress recovered (KI-017 closed): all commits pushed to GitHub; npm deps installed. P5-05 dashboard
+grid (server-side layout, optimistic-concurrency PUT with 409-refetch-not-clobber, four widgets +
+/relationships review queue), P5-06 tabbed actor workspace (@xyflow/react canvas: showing-N-of-M
+banner mirroring server degree_total semantics, per-node expand via new entity-rooted graph route,
+pending edges dashed + in-place review) and P5-07 (two-channel ATT&CK matrix with drill-down, ECharts
+campaign timeline, targeting choropleth with server-side sector filter and explicit unmapped-code
+warning over a bundled world GeoJSON, vuln overview table) are DONE with full red→green evidence.
+
+P6-01..P6-04 + P6-06 remain DONE from 2026-12-02 (see below). Only P6-05 PDF/DOCX export is open —
+pip egress must be re-proven first, then python-docx + reportlab per KI-017 note.
+
+Health at this checkpoint: backend 622 passed; authz manifest 78 routes, matrix 319 passed; ruff /
+mypy (exit-code verified) / bandit clean; coverage gate PASS (overall 93.88, services 91.61,
+connectors 94.25). Frontend 79 vitest passed, tsc clean, logic coverage 95.93%.
+
+Next in order: P6-05 export deps → Phase 6 close-out (roadmap + test report + handover refresh) →
+Phase 7 hardening.
+
+## Phase 6 progress (2026-12-02, superseded by section above except as history)
 
 P6-01 report domain/lifecycle (publish freeze; re-draft author-or-admin), P6-02 reference integrity
 (write-time validation + read-time label resolution), P6-03 TLP export boundary (three enforcement
 points, one comparator — ADR-024), P6-04 stdlib md/json export and P6-06 reports list+builder UI are
-DONE with full red→green evidence in TASKS.md. P6-05 PDF/DOCX remains BLOCKED: pip egress is down
-(same DNS outage as KI-017); react-grid-layout/@xyflow/react/echarts/maplibre-gl likewise absent for
-P5-05..P5-07 — all four viz libs confirmed missing from node_modules.
+DONE with full red→green evidence in TASKS.md.
 
-Health at this checkpoint: backend 606 passed / 3 skipped; authz manifest 76 routes, matrix 311
+Health at that checkpoint: backend 606 passed / 3 skipped; authz manifest 76 routes, matrix 311
 passed; ruff/mypy (exit-code verified)/bandit clean; coverage gate PASS (services 91.71%). Frontend
 46 vitest passed, tsc clean, logic coverage 96.51%. KI-018 recorded honestly: earlier "mypy clean"
 claims under-read truncated gate output — fixed and hardened.
-
-When egress returns, in order: git push (all commits since P3-04), npm install the four viz deps →
-P5-05..P5-07; pip install export deps → P6-05; then Phase 6 close-out + Phase 7 hardening.

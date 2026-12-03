@@ -72,6 +72,13 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-02 | P6-04 md/json export (API + service tier) | `pytest tests/test_reports.py tests/test_analytical_services.py -q`; authz matrix; full regression + coverage gate | red 4 fail → green 4 passed (+1 service-tier); matrix 311 passed w/ 1 new route declared; byte-stability asserted via repeat-fetch equality; regression 606 passed/3 skipped; LINT/MYPY:0/BANDIT:0; gate PASS — commits 0c422dc/d4b605f |
 
 | 2026-12-02 | P6-06 reports list + builder UI (frontend, msw) | `vitest run tests/reports.test.tsx`; full frontend suite w/ coverage; `tsc --noEmit` | red 4 fail → green 4 passed; suite 9 files/46 tests pass; tsc clean; coverage summary 96.51% stmts (floor 80%) — commits bb2fc0b/07bcb79 |
+| 2026-12-03 | P5-05 dashboard grid + review queue (backend aux feed) | `pytest tests/test_analytics_feeds.py -k top_actors`; authz matrix; full backend | red 2 failed → green 2 passed; matrix 315 passed (78 routes); regression 615 passed — commits c4a3fca/6fb1a6f |
+| 2026-12-03 | P5-05 dashboard grid + review queue (frontend, msw) | `npx vitest run tests/dashboard.test.tsx tests/relationships.test.tsx`; full suite; `tsc --noEmit` | red 12 failed → green 12 passed; suite 58 passed; tsc clean — commit 6fb1a6f |
+| 2026-12-03 | P5-06 entity graph route (backend) | `pytest tests/test_graph.py -q`; authz matrix | red 2 failed → green 7 passed; matrix 319 passed — commits 765d67b/742eb40 |
+| 2026-12-03 | P5-06 workspace tabs + xyflow canvas (frontend) | `npx vitest run tests/workspace.test.tsx tests/graphModel.test.ts`; full suite; `tsc --noEmit` | red 7+4 failed → green 11 passed; suite 69 passed (actors.test.tsx updated for tab restructure); tsc clean — commit ec7670a |
+| 2026-12-03 | P5-07 targeting sector filter (backend) | `pytest tests/test_analytics_feeds.py -q` | red 1 failed → green 6 passed; regression 622 passed — commits e2f0ae0/dd95028 |
+| 2026-12-03 | P5-07 timeline/choropleth/vulns/matrix UIs (frontend) | `npx vitest run tests/analyticsCharts.test.ts tests/analyticsPages.test.tsx tests/matrix.test.tsx`; full suite w/ coverage; `tsc --noEmit` | red 6 failed → green 13 passed; suite 79 passed; frontend_logic coverage 95.93% (floor 80%); tsc clean — commit 0cff1cf |
+| 2026-12-03 | P5-05..07 quality gates | `ruff check app tests scripts`; `mypy app`; `bandit -q -r app` (exit codes echoed per KI-018) | RUFF:0 (after E501 fix in-cycle); MYPY:0 (81 files); BANDIT:0; coverage gate PASS overall 93.88 / services 91.61 / connectors 94.25 |
 
 ## History
 - 2026-12-01 File created.
