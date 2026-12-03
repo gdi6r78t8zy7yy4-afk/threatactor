@@ -203,3 +203,59 @@ async def test_vulnerability_overview_list_filter_pagination(
             "/api/v1/vulnerabilities", params={"limit": 1, "offset": 1}, cookies=cookies
         )
         assert r_page.json()["total"] == 2 and len(r_page.json()["items"]) == 1
+
+
+# --------------------------------------------------------------------------- top actors
+
+
+async def test_top_actors_ranks_by_activity_dimension(feeds_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    """P5-05 widget feed: batch activity ranking mirroring scoring_service's formula —
+    min(100, 20×observations/90d), inactive actors excluded (never inflate), zero-observation
+    actors unassessable and absent, ties broken by name for determinism."""
+    cap_big = await _actor(feeds_db, "CAP-Big")      # 6 obs → capped at 100
+    hi = await _actor(feeds_db, "TOP-Hi")            # 3 obs → 60
+    mid = await _actor(feeds_db, "TOP-Mid")          # 2 obs → 40
+    alpha = await _actor(feeds_db, "TOP-Alpha")      # 1 obs → 20 (tie: name ASC first)
+    zulu = await _actor(feeds_db, "TOP-Zulu")        # 1 obs → 20
+    off = await _actor(feeds_db, "TOP-Inactive", active=False)  # 5 obs but archived away
+    await _actor(feeds_db, "TOP-None")               # zero obs → unassessable, absent
+
+    for aid, n in ((cap_big, 6), (hi, 3), (mid, 2), (alpha, 1), (zulu, 1), (off, 5)):
+        for _ in range(n):
+            await _sql(
+                feeds_db,
+                "INSERT INTO killchain_observation (subject_type, subject_id, stage,"
+                " observation_state) VALUES ('threat_actor',$1,'delivery','observed')",
+                aid,
+            )
+
+    cookies = await _login(app, "reader")
+    async with _client(app) as ac:
+        resp = await ac.get("/api/v1/analytics/top-actors", params={"limit": 10}, cookies=cookies)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["dimension"] == "activity"
+
+        names = [i["name"] for i in body["items"]]
+        assert names == ["CAP-Big", "TOP-Hi", "TOP-Mid", "TOP-Alpha", "TOP-Zulu"]
+        scores = {i["name"]: i["score"] for i in body["items"]}
+        assert scores == {"CAP-Big": 100, "TOP-Hi": 60, "TOP-Mid": 40,
+                          "TOP-Alpha": 20, "TOP-Zulu": 20}
+
+        top = body["items"][0]
+        assert str(top["actor_id"]) == cap_big
+        assert "90 days" in top["rationale"] and "cap 100" in top["rationale"]
+
+        r_lim = await ac.get("/api/v1/analytics/top-actors", params={"limit": 2}, cookies=cookies)
+        assert [i["name"] for i in r_lim.json()["items"]] == ["CAP-Big", "TOP-Hi"]
+
+
+async def test_top_actors_rejects_unbatchable_dimension(feeds_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    """Only 'activity' is batchable server-side today; other dimensions need per-actor
+    computation and are refused honestly rather than approximated."""
+    cookies = await _login(app, "reader")
+    async with _client(app) as ac:
+        resp = await ac.get(
+            "/api/v1/analytics/top-actors", params={"dimension": "capability"}, cookies=cookies
+        )
+        assert resp.status_code == 422
