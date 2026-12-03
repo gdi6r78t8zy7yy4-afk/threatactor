@@ -167,11 +167,22 @@ should still:
 
 ## Connector configuration
 
-Connectors (MISP, TAXII 2.1, MITRE ATT&CK STIX, NVD, CISA KEV/advisories, EPSS) are triggered
-per-run via `POST /api/v1/runs/<name>/trigger` (admin/analyst). There is no connector config in
-`.env`: MISP and TAXII require the operator to supply endpoint URL + credential per trigger —
-never commit or log them. Public feeds use their published endpoints. Every run records a
-`collection_run` row with source, counts and outcome; failures are visible via `GET /api/v1/runs`.
+Connectors (MISP, MITRE ATT&CK STIX, NVD, CISA KEV/advisories, EPSS) are triggered per-run via
+`POST /api/v1/collection-runs/<name>/trigger` — **admin only**. Since P8-07 the trigger is
+queued, not inline: it inserts a `collection_run` row with status `queued`, enqueues an arq job
+and returns **202** immediately. The worker container then adopts the row (`running`) and drives
+it to `success` / `partial` / `failed`; watch transitions via `GET /api/v1/collection-runs`.
+
+Operational consequences:
+- **The worker must be running** for a trigger to execute — no consumer means the row stays
+  `queued` (and blocks further triggers for that source). Check `docker compose ps worker`.
+- One active run per connector: triggering while another is queued/running returns **409**.
+- If redis was down at trigger time the API marks its own queued row `failed` and answers **503**
+  — no orphaned rows; safe to retry.
+- A worker killed mid-run leaves a stale `running` row that blocks the source until reconciled:
+  `UPDATE collection_run SET status='failed', finished_at=now(), error_summary='worker lost' WHERE id='<id>';`
+- MISP requires `MISP_URL` + `MISP_API_KEY` in the environment of BOTH api (config probe) and
+  worker (execution); a missing pair surfaces as 409 at trigger time. Never commit or log them.
 
 ## Common failures & workarounds (incl. open KNOWN_ISSUES)
 
@@ -185,4 +196,5 @@ never commit or log them. Public feeds use their published endpoints. Every run 
 | Audit/collection_run rows piling into `*_default` partition after 2027-12 | Automated since P8-01: worker cron calls `ensure_future_partitions(3)` daily (03:15 UTC). Manual catch-up if the worker was down for months: `SELECT ensure_future_partitions(N);`. Inserts NEVER failed — DEFAULT partitions absorb them; check with `SELECT count(*) FROM audit_log_default` growth | KI-005 closed P8-01 |
 | Refresh rate limiting wrong when behind a proxy (all clients share one bucket, or spoofed XFF minting buckets) | Set `TRUSTED_PROXY_HOPS=N` where N = exactly the proxy hops you own (1 for a single nginx). Default 0 ignores XFF entirely. Garbage in the chain falls back to socket IP — never a bypass. Wrong N = rate-limit bypass; see .env.example warning | KI-007 closed P8-04 |
 | `duplicate key value violates unique constraint` on ingest retry | Connector idempotency keys working as intended — inspect the `collection_run`, do not delete constraints | by design |
+| Trigger returns 202 but run never progresses past `queued` (or a source is stuck "already queued or running") | No worker consuming the queue (`docker compose ps worker`, `logs worker`) — start it; for a stale `running` row from a killed worker, reconcile with the UPDATE shown in Connector configuration | KI-016 closed P8-07 |
 | Redis "database index out of range" in tests | Test suites use per-module DB indexes; compose redis runs `--databases 32` — keep that flag if recreating | fixed P5-04 |

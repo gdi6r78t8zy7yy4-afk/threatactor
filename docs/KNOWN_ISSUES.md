@@ -147,18 +147,28 @@ only, never behavior. Mitigation applied: dedicated service-tier tests
 96.5% regardless. Revisit if other services show the same artifact (compare `--cov` JSON
 executed_lines against probe runs).
 
-## KI-016 — Manual connector triggers execute inline in the request (Minor, Accepted for MVP 2026-12-03)
+## KI-016 — Manual connector triggers execute inline in the request (Closed 2026-12-03)
 
-P7-05 ACCEPTED FOR MVP: all connector execution remains inline in the request (FetchPolicy-bounded) and the arq worker still carries only noop_ping — honest state, not a queue-backed pipeline. Registry/runner boundary keeps the migration to queued execution a transport swap; named as top post-project follow-up in HANDOVER.
-P3-07 `POST /collection-runs/{name}/trigger` awaits the full collection inside the HTTP request
-(bounded by FetchPolicy timeouts). Acceptable for admin-initiated MVP runs; long bundles risk
-gateway timeouts. Move execution to the arq worker queue when Phase 4/6 worker work lands —
-the registry + runner boundary makes this a transport swap, not a redesign.
+CLOSED P8-07. `POST /collection-runs/{name}/trigger` now inserts a 'queued' collection_run row
+(new run_status value, migration 0024), enqueues `run_collection` on the arq queue and returns
+202 — zero inline collection. The worker job adopts the queued row through the sanctioned runner
+with its own engine/session and drives it to terminal; dedup is a pg_advisory_xact_lock + active
+check (collection_run is range-partitioned, so PG forbids the global unique index we first wrote
+— migration 0025 was dropped before landing). Enqueue failure marks the row failed + 503 so redis
+can never wedge a source. Integration tier drives REAL in-process arq workers end-to-end
+(enqueue→adopt→success/failure) plus a concurrent-trigger race test; live stack verified 202,
+worker adoption and bounded error recording (external fetch blocked by KI-017 DNS recurrence —
+the pipeline itself demonstrably worked: queued→running→failed with SsrfError recorded on the row).
+
 
 ## KI-017 — Host DNS egress outage blocks git push and npm installs (Resolved, 2026-12-03)
 RESOLVED 2026-12-03: DNS resolution recovered. All local commits pushed to GitHub (`git push origin main`),
 npm registry reachable — react-grid-layout/@xyflow/react/echarts installed and P5-05..P5-07 shipped.
 pip egress for P6-05 export deps not yet re-proven; verify before starting that task. Original note below:
+
+RECURRED 2026-12-03 (mid P8-07 verification): containers again resolve no external hostname — live
+connector fetches failed with SsrfError 'cannot resolve host'. Host-environment issue, outside repo
+control; queued-execution pipeline itself verified working (rows recorded terminal failures correctly).
 
 Since 2026-12-02 evening the host cannot resolve any external hostname (`github.com`,
 `registry.npmjs.org`). Consequences: all commits since P3-04 green are local-only (retry

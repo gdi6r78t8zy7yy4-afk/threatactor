@@ -110,6 +110,9 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P8-05 full regression + gates | `pytest -q`; ruff; mypy; tsc --noEmit | backend 682 passed; RUFF/MYPY/TSC:0 echoed |
 | 2026-12-03 | P8-06 refresh network resilience (unit tier, Vitest+msw) | `vitest run tests/apiClient.test.ts` | red: 2 failed / 9 passed → green: 11 passed |
 | 2026-12-03 | P8-06 full frontend regression + typecheck | `vitest run`; `tsc --noEmit -p tsconfig.json` | 17 files / 83 tests passed; TSC:0 echoed |
+| 2026-12-03 | P8-07 queued trigger + real-worker e2e (integration tier) | `pytest tests/test_runs_api.py -q` | red: 5 failed/6 pins pass → green: 12 passed (incl. in-process arq worker success+failure, concurrency race) |
+| 2026-12-03 | P8-07 live stack queued-execution probe | curl trigger ×2 + direct-row dedup probe | 202/queued → worker recorded failed w/ bounded SsrfError (host DNS down, KI-017 recurrence); injected active row → 409 |
+| 2026-12-03 | P8-07 full regression + gates + e2e | `pytest -q`; ruff; mypy; bandit; Playwright | backend 684 passed, 3 skipped; RUFF/MYPY/BANDIT:0 echoed; smoke 4/4 |
 
 ## History
 - 2026-12-01 File created.
