@@ -461,3 +461,92 @@ async def test_api_token_list_endpoint(client: AsyncClient) -> None:
 
     anon = await client.get("/api/v1/api-tokens", cookies={"access_token": ""})
     assert anon.status_code == 401
+
+
+# --- P8-04 (KI-007): refresh rate limiter behind a trusted proxy -------------------------
+
+
+def _set_proxy_hops(monkeypatch: pytest.MonkeyPatch, hops: int | None) -> None:
+    from app.core.config import get_settings
+
+    if hops is None:
+        monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
+    else:
+        monkeypatch.setenv("TRUSTED_PROXY_HOPS", str(hops))
+    get_settings.cache_clear()
+
+
+async def _hammer_refresh(client: AsyncClient, xff: str | None, attempts: int) -> list[int]:
+    codes = []
+    for i in range(attempts):
+        headers = {"X-Forwarded-For": xff} if xff is not None else {}
+        r = await client.post(
+            "/api/v1/auth/refresh", cookies={"refresh_token": f"p804-guess-{i}"}, headers=headers
+        )
+        codes.append(r.status_code)
+    return codes
+
+
+async def test_refresh_rl_ignores_xff_by_default(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, _clear_rate_limits: None
+) -> None:
+    """hops=0 (default): spoofed rotating XFF must NOT mint fresh buckets — socket IP shared."""
+    _set_proxy_hops(monkeypatch, None)
+    codes = [
+        (
+            await client.post(
+                "/api/v1/auth/refresh",
+                cookies={"refresh_token": f"p804-spoof-{i}"},
+                headers={"X-Forwarded-For": f"203.0.113.{i}"},
+            )
+        ).status_code
+        for i in range(7)
+    ]
+    assert 429 not in codes[:5], f"limit tripped too early: {codes}"
+    assert codes[-1] == 429, f"spoofed XFF minted per-IP buckets — default must ignore it: {codes}"
+
+
+async def test_refresh_rl_honours_xff_at_one_hop(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, _clear_rate_limits: None
+) -> None:
+    """hops=1: rightmost XFF entry keys the bucket — distinct clients get independent limits."""
+    _set_proxy_hops(monkeypatch, 1)
+    rotating = [
+        (
+            await client.post(
+                "/api/v1/auth/refresh",
+                cookies={"refresh_token": f"p804-rot-{i}"},
+                headers={"X-Forwarded-For": f"203.0.113.{i}"},
+            )
+        ).status_code
+        for i in range(6)
+    ]
+    assert 429 not in rotating, f"independent clients collapsed into one bucket: {rotating}"
+    hammered = await _hammer_refresh(client, "198.51.100.7", 6)
+    assert hammered[-1] == 429, f"single client never hit its own limit: {hammered}"
+
+
+async def test_refresh_rl_malformed_xff_falls_back_to_socket_ip(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, _clear_rate_limits: None
+) -> None:
+    """hops=1 but garbage anywhere in the chain: strict parse → socket-IP fallback, no bypass."""
+    _set_proxy_hops(monkeypatch, 1)
+    for xff in ("not-an-ip", "203.0.113.1,garbage"):
+        codes = await _hammer_refresh(client, xff, 6)
+        assert codes[-1] == 429, f"malformed XFF escaped the socket bucket: {xff} → {codes}"
+
+
+def test_refresh_rl_key_picks_nth_from_right() -> None:
+    """Pure-function contract: hops=2 selects 2nd-from-right; short chain falls back."""
+    from types import SimpleNamespace
+
+    from app.api.v1.auth import _refresh_rl_key
+
+    def _req(xff: str) -> object:
+        return SimpleNamespace(headers={"x-forwarded-for": xff}, client=None)
+
+    settings = SimpleNamespace(trusted_proxy_hops=2)
+    key = _refresh_rl_key(_req("1.1.1.1, 2.2.2.2, 3.3.3.3, 4.4.4.4"), settings)  # type: ignore[arg-type]
+    assert key == "refresh:rl:3.3.3.3"
+    short = _refresh_rl_key(_req("1.1.1.1"), settings)  # chain shorter than hops → fallback
+    assert short == "refresh:rl:unknown"
