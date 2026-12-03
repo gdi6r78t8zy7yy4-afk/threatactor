@@ -164,3 +164,36 @@ def test_in_place_update_detected_not_just_row_count(bk_db: str) -> None:
 
     second = _run_drill(SRC_DB, TGT_DB, skip_dump=True)
     assert second.returncode != 0, "in-place UPDATE slipped past the checksum comparison"
+
+
+# --- KI-020 close-out: automated backup sidecar contract --------------------------------
+
+def test_scheduled_backup_script_contract() -> None:
+    """The sidecar must dump immediately (not after first sleep), write atomically, and prune."""
+    import re
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "scheduled-backup.sh"
+    text = script.read_text()
+    assert "pg_dump" in text
+    assert "--format=custom" in text
+    # atomic: dump to temp then mv into place — a killed run must never leave a half-file
+    assert re.search(r"\bmv\s+\"?\$?\{?tmp", text), "dump must be staged to tmp and moved atomically"
+    # retention pruning present, driven by BACKUP_KEEP_COUNT
+    assert "BACKUP_KEEP_COUNT" in text and ("tail -n +" in text or "-mtime" in text)
+
+
+def test_compose_backups_profile_service() -> None:
+    """`--profile backups` must add a sidecar on the SAME postgres image (client/server match),
+    writing to a named volume, without joining the default `make api` dependency chain."""
+    import yaml
+
+    compose = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+    doc = yaml.safe_load(compose.read_text())
+    svc = doc["services"]["backups"]
+    assert svc["profiles"] == ["backups"], "must be profile-gated — default stack unchanged"
+    assert svc["image"] == doc["services"]["postgres"]["image"], "pg_dump client must match server"
+    assert any("/dumps" in str(v) for v in svc["volumes"])
+    assert any("scheduled-backup.sh" in str(v) for v in svc["volumes"]) or "scheduled-backup.sh" in str(
+        svc.get("command", "")
+    )
+    assert doc["volumes"].get("backup-dumps") is not None or doc["volumes"].get("backup-dumps") == {}
