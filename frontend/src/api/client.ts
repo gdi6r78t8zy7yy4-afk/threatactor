@@ -60,16 +60,27 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 let refreshInFlight: Promise<boolean> | null = null;
 
-/** Rotate the session once; concurrent callers share ONE attempt (single-flight). */
+/** Rotate the session once; concurrent callers share ONE attempt (single-flight).
+
+ KI-011: a network-level failure (fetch rejects — no HTTP response at all) is retried exactly
+ ONCE before ending the session. A definitive HTTP answer (4xx/reuse) is NEVER retried: replaying
+ a refresh token that the server already rejected risks tripping family-revocation on a live
+ session, so fail-closed stays fail-closed. */
 function refreshSession(): Promise<boolean> {
   if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      const res = await rawFetch("/api/v1/auth/refresh", { method: "POST" });
-      if (!res.ok) {
-        sessionLostHandler?.(); // revoked/expired family — caller surfaces the original 401.
-        return false;
+    const attempt = async (): Promise<boolean | null> => {
+      try {
+        const res = await rawFetch("/api/v1/auth/refresh", { method: "POST" });
+        return res.ok; // false = definitive rejection by the server — no retry.
+      } catch {
+        return null; // transport failure, distinguishable from a server-side NO.
       }
-      return true;
+    };
+    refreshInFlight = (async () => {
+      let outcome = await attempt();
+      if (outcome === null) outcome = await attempt(); // exactly one retry, network-level only
+      if (outcome !== true) sessionLostHandler?.();
+      return outcome === true;
     })().finally(() => {
       refreshInFlight = null;
     });
