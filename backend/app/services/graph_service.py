@@ -49,19 +49,35 @@ async def _label(conn: Any, etype: str, eid: str) -> str | None:  # noqa: ANN401
 
 
 async def actor_graph(engine: AsyncEngine, actor_id: UUID, depth: int) -> dict[str, Any]:
+    """Actor-rooted convenience wrapper — the original P5-01 contract."""
+    return await entity_graph(engine, "threat_actor", actor_id, depth)
+
+
+_GRAPH_TABLES = {"threat_actor": "threat_actor", "campaign": "campaign"}
+
+
+async def entity_graph(
+    engine: AsyncEngine, etype: str, eid: UUID, depth: int
+) -> dict[str, Any]:
+    """Graph feed rooted at any canvas-resolvable entity (P5-06 expand affordance).
+
+    Same truncation contract as the actor route: every node carries degree_total + truncated so
+    "showing N of M" is computable from the payload alone.
+    """
+    table = _GRAPH_TABLES[etype]  # callers pass Literal types — unknown slugs never reach here
     async with engine.begin() as conn:
         root = (
             await conn.execute(
-                text("SELECT name FROM threat_actor WHERE id = CAST(:i AS uuid)"),
-                {"i": str(actor_id)},
+                text(f"SELECT name FROM {table} WHERE id = CAST(:i AS uuid)"),  # nosec B608 — const table map
+                {"i": str(eid)},
             )
         ).scalar()
         if root is None:
-            raise NotFoundError("Actor not found.")
+            raise NotFoundError("Entity not found.")
 
-        key_root = ("threat_actor", str(actor_id))
+        key_root = (etype, str(eid))
         nodes: dict[tuple[str, str], dict[str, Any]] = {
-            key_root: {"id": str(actor_id), "type": "threat_actor", "label": str(root),
+            key_root: {"id": str(eid), "type": etype, "label": str(root),
                        "truncated": False, "degree_total": 0}
         }
         order: list[tuple[str, str]] = [key_root]
@@ -132,7 +148,7 @@ async def actor_graph(engine: AsyncEngine, actor_id: UUID, depth: int) -> dict[s
             node["truncated"] = node["degree_total"] > shown[key]
 
     return {
-        "root_id": str(actor_id),
+        "root_id": str(eid),
         "depth": depth,
         "nodes": [nodes[k] for k in order],
         "edges": out_edges,

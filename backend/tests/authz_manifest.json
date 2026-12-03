@@ -149,6 +149,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/entities/{entity_type}/{entity_id}/graph": {
+    "admin": "allowed",
+    "analyst": "allowed",
+    "reader": "allowed",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/entity-candidates": {
     "admin": "allowed",
     "analyst": "allowed",

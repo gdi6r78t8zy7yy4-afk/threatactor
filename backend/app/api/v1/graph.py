@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -25,4 +25,18 @@ async def get_actor_graph(
     engine: AsyncEngine = Depends(get_engine),
 ) -> GraphResponse:
     result = await graph_service.actor_graph(engine, actor_id, depth)
+    return GraphResponse.model_validate(result)
+
+
+@router.get("/entities/{entity_type}/{entity_id}/graph", response_model=GraphResponse)
+async def get_entity_graph(
+    entity_type: Literal["threat_actor", "campaign"],
+    entity_id: UUID,
+    depth: int = Query(default=1, ge=0, le=4),
+    _principal: dict[str, Any] = Depends(require_roles(*_READERS)),
+    engine: AsyncEngine = Depends(get_engine),
+) -> GraphResponse:
+    """Expand affordance for canvas nodes of any resolvable type (P5-06). Unknown types are
+    refused at the boundary (422); missing entities 404."""
+    result = await graph_service.entity_graph(engine, entity_type, entity_id, depth)
     return GraphResponse.model_validate(result)
