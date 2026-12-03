@@ -9,9 +9,11 @@ from __future__ import annotations
 import logging
 
 from arq.connections import ArqRedis, RedisSettings
+from arq.cron import cron
 
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
+from app.workers.jobs import maintain_partitions
 
 
 async def noop_ping(ctx: ArqRedis) -> str:
@@ -34,4 +36,7 @@ class WorkerSettings:
     """arq entry point — loaded by `arq app.workers.settings.WorkerSettings`."""
 
     functions = [noop_ping]
+    # KI-005 (P8-01): daily partition maintenance at 03:15 UTC — keeps audit_log and
+    # collection_run ahead of the fixed window; idempotent, safe to re-run manually.
+    cron_jobs = [cron(maintain_partitions, hour=3, minute=15)]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

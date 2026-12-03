@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from db_utils import dsn, fresh_database
+from db_utils import dsn, fresh_database, pg_params
 
 pytestmark = pytest.mark.integration
 
@@ -25,7 +25,7 @@ def parts_db() -> Iterator[str]:
 async def _sql(db: str, stmt: str):  # type: ignore[no-untyped-def]
     import asyncpg
 
-    conn = await asyncpg.connect(dsn(db))
+    conn = await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
     try:
         return await conn.fetch(stmt)
     finally:
@@ -74,9 +74,12 @@ async def test_worker_job_creates_partitions(
 
     get_settings.cache_clear()
     try:
+        # Drop a far-future partition created by earlier tests so this run must recreate it —
+        # otherwise the assertion would pass vacuously.
+        await _sql(parts_db, "DROP TABLE IF EXISTS audit_log_2031_06")
         from app.workers.jobs import maintain_partitions
 
-        summary = await maintain_partitions(None)
+        summary = await maintain_partitions(None, months_ahead=60)
         assert "audit_log" in summary and "collection_run" in summary
         parts = {
             r["relname"]
@@ -96,4 +99,4 @@ def test_worker_settings_register_cron_job() -> None:
 
     jobs = getattr(WorkerSettings, "cron_jobs", None)
     assert jobs, "WorkerSettings must register cron_jobs"
-    assert any("maintain_partitions" in repr(j.f.__name__) for j in jobs)
+    assert any(getattr(j.coroutine, "__name__", "") == "maintain_partitions" for j in jobs)
