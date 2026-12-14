@@ -135,7 +135,7 @@ Closed by P4-07: migration 0017 creates `weight_set` (versioned, single-active p
 `fk_assessment_weights_version` after backfilling historical rows to v1; new assessments are pinned at creation
 by `assessment_service.create_assessment`. Regression proves pins survive activation of newer sets.
 
-## KI-015 — Coverage misattribution on HTTP-driven async service tests (Minor, RESOLVED 2026-12-14 by P8-09 — PM acceptance pending)
+## KI-015 — Coverage misattribution on HTTP-driven async service tests (Minor, CLOSED 2026-12-14 — P8-09, PM ACCEPT d5b0186)
 
 RESOLVED P8-09: `[tool.coverage.run] concurrency = ["greenlet"]` committed (d0b5ee9, backend/pyproject.toml). Measured on an isolated stack: HTTP-driven attribution for `entity_merge_service.py` improved **46.90% → 92.04%** (60 → 9 missing lines); the 9 remaining are a superset of the direct-call reference's 4 missing lines (error branches the HTTP tier never reaches), and the combined full-suite run reaches **98.23%** (missing only [305, 321]). Root cause confirmed empirically: SQLAlchemy asyncio executes DB work inside greenlets, and the default `thread` tracing loses statement attribution after awaits in ASGI-driven tests. Measurement-only — test outcomes identical, no runtime impact observed. The direct-call service-tier tests remain as defence in depth.
 **Honest correction:** the original entry claimed `actor_service.py` "under identical HTTP tests did not [show the artifact]" — P8-09's control measurement disproves this: actor_service also improved 86.73% → 95.58% (−10 missing lines). The artifact was broader than recorded.
