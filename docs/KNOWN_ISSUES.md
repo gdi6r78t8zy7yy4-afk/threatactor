@@ -135,7 +135,11 @@ Closed by P4-07: migration 0017 creates `weight_set` (versioned, single-active p
 `fk_assessment_weights_version` after backfilling historical rows to v1; new assessments are pinned at creation
 by `assessment_service.create_assessment`. Regression proves pins survive activation of newer sets.
 
-## KI-015 — Coverage misattribution on HTTP-driven async service tests (Minor, Accepted 2026-12-03)
+## KI-015 — Coverage misattribution on HTTP-driven async service tests (Minor, RESOLVED 2026-12-14 by P8-09 — PM acceptance pending)
+
+RESOLVED P8-09: `[tool.coverage.run] concurrency = ["greenlet"]` committed (d0b5ee9, backend/pyproject.toml). Measured on an isolated stack: HTTP-driven attribution for `entity_merge_service.py` improved **46.90% → 92.04%** (60 → 9 missing lines); the 9 remaining are a superset of the direct-call reference's 4 missing lines (error branches the HTTP tier never reaches), and the combined full-suite run reaches **98.23%** (missing only [305, 321]). Root cause confirmed empirically: SQLAlchemy asyncio executes DB work inside greenlets, and the default `thread` tracing loses statement attribution after awaits in ASGI-driven tests. Measurement-only — test outcomes identical, no runtime impact observed. The direct-call service-tier tests remain as defence in depth.
+**Honest correction:** the original entry claimed `actor_service.py` "under identical HTTP tests did not [show the artifact]" — P8-09's control measurement disproves this: actor_service also improved 86.73% → 95.58% (−10 missing lines). The artifact was broader than recorded.
+**Verification:** orchestrator re-ran the unit tier with the config active (98 passed, exit 0) and confirmed `coverage debug config` discovers greenlet from backend/pyproject.toml; the implementing session's full evidence (before/after JSON metrics, stash-controlled environmental drill failures, coverage-gate PASS at overall 96.28 / services 98.25) is recorded in docs/TEST_RESULTS.md.
 
 P7-05 DOCUMENTED: coverage misattribution across HTTP-driven async tests is a tooling artifact (greenlet/ASGI task boundaries); per-module floors + the cross-run gate in scripts/check_coverage.py bound the risk. No product impact.
 During P3-06, statement coverage for `entity_merge_service.py` showed post-await lines as

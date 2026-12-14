@@ -113,6 +113,7 @@ Notable full-suite runs. Evidence contract per TEST_STRATEGY.md — commands fro
 | 2026-12-03 | P8-07 queued trigger + real-worker e2e (integration tier) | `pytest tests/test_runs_api.py -q` | red: 5 failed/6 pins pass → green: 12 passed (incl. in-process arq worker success+failure, concurrency race) |
 | 2026-12-03 | P8-07 live stack queued-execution probe | curl trigger ×2 + direct-row dedup probe | 202/queued → worker recorded failed w/ bounded SsrfError (host DNS down, KI-017 recurrence); injected active row → 409 |
 | 2026-12-03 | P8-07 full regression + gates + e2e | `pytest -q`; ruff; mypy; bandit; Playwright | backend 684 passed, 3 skipped; RUFF/MYPY/BANDIT:0 echoed; smoke 4/4 |
+| 2026-12-14 | P8-09 coverage greenlet experiment (isolated stack threatactors-p809, ports 15433/16380) | before/after: `pytest tests/test_entity_merges.py tests/test_actors_api.py -m integration --cov=app --cov-report=json`; unit tier; `coverage combine`+`json`+`check_coverage.py` | entity_merge_service 46.90%→92.04% (missing 60→9 lines; direct-call ref 96.46%; combined full-suite 98.23%); actor_service control 86.73%→95.58% — KI-015's "unaffected" claim corrected; unit 98 passed; full integration 586 passed + 3 environmental drill failures (stash-control proven pre-existing under foreign project name); gate PASS overall 96.28 / services 98.25; KEEP committed d0b5ee9; orchestrator re-ran unit tier green (exit 0) + `coverage debug config` confirms greenlet discovery |
 
 ## History
 - 2026-12-01 File created.
