@@ -199,6 +199,29 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
+## KI-024 — CI integration tier: redis service container lacked --databases 32 (Minor, CLOSED 2026-12-14 — step-run redis fix; remote-green verification pending)
+
+Found by the first remote CI run after the KI-022 lint fix (run 49350442383, 2026-12-14): the
+integration tier failed with `redis.exceptions.ResponseError: DB index is out of range`. Root
+cause: the GitHub Actions redis service container starts with the DEFAULT 16 databases, while
+the per-module test DB index map allocates index **17** (test_dashboard.py). P5-04 hit the
+identical wall locally and fixed docker-compose.yml with `--databases 32` + a "MUST stay in
+sync" comment — but the ci.yml service-container definition never received that fix, and GH
+Actions services accept no command arguments. Fix: the integration job now runs redis as a
+STEP with `--databases 32` (same digest pin; verified locally — PONG on DB 17 and 31; wait
+loop fails the step if redis never starts; YAML parse-checked).
+
+HONEST RECORD — two latent CI bugs masked each other for 12 days: the remote integration tier
+has not run green since test_dashboard.py landed (P5-04, 2026-12-02), but every CI run from
+12-03→12-14 died at the LINT stage (KI-022's I001 violations) before reaching integration —
+and the last green run (12-02, KI-012's evidence) predates the dashboard module. Local
+`make ci` stayed green throughout because the compose test overlay carries `--databases 32`:
+the local/CI divergence is the same failure class as KI-022 (two gate implementations drifting
+apart; only remote verification caught it). Unaffected and deliberately unchanged:
+authz-matrix (test_authz.py uses /15 — valid on 16 DBs) and alembic-fresh (no redis usage).
+Verification: remote green pending (scheduled one-shot check aut_275a4b244001aoGvVpFDRB1leO
+replaced by a follow-up after the fix push).
+
 ## KI-023 — Flaky byte-equality assertion in the docx export test (Minor, CLOSED 2026-12-14 — fixed per ADR-025)
 
 `test_reports.py::test_docx_export_structure_banner_and_refs` asserted `ok.content == r.content`

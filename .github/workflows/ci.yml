@@ -139,18 +139,25 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U cici" --health-interval 5s
           --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-        env: { REDIS_PASSWORD: "${{ env.REDIS_PASSWORD }}" }
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 5s
-          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with: { python-version: "3.13" }
       - run: cd backend && uv sync --frozen
+      # GH Actions service containers accept no command arguments, and stock redis has 16
+      # databases — the per-module test DB index map needs more (dashboard uses /17; P5-04
+      # hit the identical wall locally: "DB index is out of range"). KI-024: run redis as a
+      # step with --databases 32. MUST stay in sync with docker-compose.yml's redis command.
+      - name: start redis with 32 databases (MUST match docker-compose.yml — P5-04/KI-024)
+        run: |
+          docker run -d --name ci-redis -p 6379:6379 \
+            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe \
+            redis-server --databases 32
+          for i in $(seq 1 30); do
+            docker exec ci-redis redis-cli ping >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec ci-redis redis-cli ping
       - name: integration tier vs ephemeral Postgres+Redis
         run: |
           cd backend
