@@ -39,7 +39,11 @@ seed-demo: ## Seed fictional demo data into the dev-stack DB (refuses ENVIRONMEN
 # --- gates (order mirrors ci.yml; each blocks on failure) ---------------------
 
 lint: ## ruff (backend incl. tests/scripts) + oxlint (frontend)
-	cd backend && .venv/bin/ruff check app scripts tests
+	# --no-cache: 2026-12-14 incident — a stale .ruff_cache returned clean results for two
+	# files whose I001 violations were real (CI lint was correctly red for 11 days while
+	# local make lint passed). Gate truth must not depend on cache state; CI runners are
+	# cache-free by construction, so local and CI now analyze identically.
+	cd backend && .venv/bin/ruff check --no-cache app scripts tests
 	npm --prefix frontend run lint
 
 typecheck: ## mypy --strict (app) + tsc -b (frontend, via build typecheck)

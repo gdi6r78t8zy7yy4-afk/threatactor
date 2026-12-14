@@ -199,6 +199,29 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
+## KI-022 — Stale .ruff_cache produced a local false-green; CI lint was red 2026-12-03→12-14 unrecorded (Minor, CLOSED 2026-12-14 — fix + gate hardening shipped)
+
+DISCOVERED during final close-out: the GitHub Actions run for the Phase 8 push failed at the
+lint stage — and so had every run since 2026-12-03 (11 days, unrecorded). Two real I001
+(import-order) violations in `tests/test_collection_runs.py` + `tests/test_connector_core.py`,
+introduced with the P3-era files after the last green CI run (12-02, KI-012's evidence — which
+predates those files). Local `make lint`/`make ci` passed throughout: a stale `.ruff_cache`
+returned clean results for those files under the config-driven run, while `--no-cache`,
+`--select I`, and a cleared cache all reproduced CI's exact errors. The cache-driven false
+green is the same FAILURE CLASS as the P7-05 tsc buildinfo incident (incremental state masking
+real gate failures).
+
+FIX (2026-12-14): `ruff check --fix` reordering in the two files (pure import order, no
+behaviour change — 21/21 tests in both modules green; full-tree `--no-cache` audit showed
+exactly these 2 errors and nothing else hidden); `make lint` hardened with `--no-cache` so
+gate truth never depends on cache state (CI runners are cache-free by construction — local
+and CI now analyze identically); mypy verified clean with `--no-incremental` at the same time
+(ruling out the class for the typecheck gate today). HONEST RECORD GAP: the 12-03 CI failures
+were never triaged when they happened — KI-012 was closed on the 12-02 green run and subsequent
+red runs went unnoticed until close-out. Recommendation: treat any cached-incremental gate as
+untrusted after config changes; if mypy/tsc staleness ever recurs, apply the same `--no…`
+treatment (verified clean today, so not changed preemptively).
+
 ## KI-021 — BACKUP_KEEP_COUNT leading-zero values misparse (Minor, Open 2026-12-14 — non-blocking, fold into next scheduled-backup.sh touch)
 
 QA review 13 finding F-10 (re-review f3fbc96, dispositioned ACCEPT-as-recorded by PM cec8c0f):

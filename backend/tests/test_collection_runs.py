@@ -77,8 +77,9 @@ async def test_successful_run_records_terminal_state(runs_db: str) -> None:
 
 
 async def test_failed_run_records_error_summary(runs_db: str) -> None:
-    from app.connectors.runs import collection_run
     from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.connectors.runs import collection_run
 
     engine = create_async_engine(dsn(runs_db))
     try:
