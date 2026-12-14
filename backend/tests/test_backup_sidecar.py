@@ -97,6 +97,36 @@ def _drop(db: str) -> None:
     asyncio.run(run())
 
 
+def _db_exists(db: str) -> bool:
+    """True iff `db` exists on the target Postgres. Parameterised — test helper."""
+
+    async def run() -> bool:
+        conn = await asyncpg.connect(**pg_params("postgres"))  # type: ignore[arg-type]
+        try:
+            return bool(
+                await conn.fetchval(
+                    "SELECT count(*) FROM pg_database WHERE datname = $1", db
+                )
+            )
+        finally:
+            await conn.close()
+
+    return asyncio.run(run())
+
+
+def _row_count(db: str, table: str) -> int:
+    """Row count of a fixed, test-internal table name (never user input)."""
+
+    async def run() -> int:
+        conn = await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
+        try:
+            return int(await conn.fetchval(f"SELECT count(*) FROM {table}"))
+        finally:
+            await conn.close()
+
+    return asyncio.run(run())
+
+
 @pytest.fixture(scope="module")
 def side_db() -> Iterator[str]:
     yield from fresh_database(SRC_DB, seed=lambda d: seed_users(d, USERS))
@@ -173,7 +203,17 @@ def test_corrupt_dump_fails_drill(side_db: str) -> None:
         env_extra={"VERIFY_SCRATCH_DB": "p808_scratch_a"},
     )
     assert proc.returncode != 0, "corrupt dump passed the drill — verification is theatre"
-    assert "checksum" in (proc.stdout + proc.stderr).lower()
+    out = (proc.stdout + proc.stderr).lower()
+    assert "checksum" in out
+    # F-01 (QA review 13): exit-non-zero + "checksum" alone were satisfied by a mutant
+    # with the gate neutered — it still exits 1 (via a pg_restore error) and prints the
+    # "checksum OK" line. Pin the gate REFUSAL wording itself (the phrase operators grep
+    # for) and prove the refusal path never creates a scratch database.
+    assert "checksum mismatch" in out, (
+        "drill failed for the wrong reason — the checksum gate did not refuse:\n"
+        f"{proc.stdout}\n{proc.stderr}"
+    )
+    assert not _db_exists("p808_scratch_a"), "checksum refusal must not create a scratch DB"
 
 
 def test_empty_database_dump_fails_drill_but_capture_survives(side_db: str) -> None:
