@@ -20,7 +20,7 @@ from pathlib import Path
 
 import asyncpg
 import pytest
-from db_utils import env_file_value, fresh_database, pg_params, seed_users
+from db_utils import compose_stack_running, env_file_value, fresh_database, pg_params, seed_users
 
 pytestmark = pytest.mark.integration
 
@@ -65,21 +65,39 @@ def bk_db() -> Iterator[str]:
     )
 
 
-def _run_drill(*args: str, skip_dump: bool = False) -> subprocess.CompletedProcess[str]:
+def _drill_compose_env() -> dict[str, str]:
+    """Compose env for the drill script. Under `make ci` the integration tier runs
+    against the ephemeral TEST stack (POSTGRES_PORT != 5432): scratch DBs live there,
+    so the drill's compose exec must target that project too — otherwise psql runs
+    inside the DEV postgres and every scratch database "does not exist"."""
     env = os.environ.copy()
+    if os.environ.get("POSTGRES_PORT", "5432") != "5432":
+        env["COMPOSE_FILE"] = "docker-compose.yml:docker-compose.test.yml"
+        env["COMPOSE_PROJECT_NAME"] = "threatactors-test"
+    return env
+
+
+# KI-026: this suite drives `docker compose exec postgres` — it needs a RUNNING compose
+# stack (dev stack locally, threatactors-test under `make ci`). GitHub Actions runs
+# service containers instead: no compose project exists there. Skip with a reason rather
+# than fail; the suite still runs in every local `make ci` integration tier.
+if not compose_stack_running(_drill_compose_env()):
+    pytest.skip(
+        "requires a live compose stack with a running postgres service (dev stack, or "
+        "threatactors-test under `make ci`); GH Actions runs service containers instead "
+        "— see KI-026",
+        allow_module_level=True,
+    )
+
+
+def _run_drill(*args: str, skip_dump: bool = False) -> subprocess.CompletedProcess[str]:
+    env = _drill_compose_env()
     # POSTGRES_DB is deliberately NOT requested: backup-drill.sh only uses it as the
     # DEFAULT source-DB argument, and every call site passes SRC_DB explicitly. Requesting
     # it made this suite depend on the host .env — gitignored and absent on CI, so the
     # integration tier died here with FileNotFoundError (KI-025, run 49357610687).
     keys = ("POSTGRES_USER", "POSTGRES_PASSWORD")
     env.update({k: env_file_value(k) for k in keys})
-    # Under `make ci` the integration tier runs against the ephemeral TEST stack
-    # (POSTGRES_PORT != 5432): scratch DBs live there, so the drill's compose exec must
-    # target that project too — otherwise psql runs inside the DEV postgres and every
-    # scratch database "does not exist".
-    if os.environ.get("POSTGRES_PORT", "5432") != "5432":
-        env["COMPOSE_FILE"] = "docker-compose.yml:docker-compose.test.yml"
-        env["COMPOSE_PROJECT_NAME"] = "threatactors-test"
     if skip_dump:
         env["SKIP_DUMP"] = "1"
     return subprocess.run(

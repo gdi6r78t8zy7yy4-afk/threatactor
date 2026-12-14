@@ -24,7 +24,7 @@ from pathlib import Path
 
 import asyncpg
 import pytest
-from db_utils import fresh_database, pg_params, seed_users
+from db_utils import compose_stack_running, fresh_database, pg_params, seed_users
 
 pytestmark = pytest.mark.integration
 
@@ -47,6 +47,20 @@ def _compose_env() -> dict[str, str]:
         env["COMPOSE_PROJECT_NAME"] = "threatactors-test"
     env["COMPOSE_PROFILES"] = "backups"  # the sidecar service is profile-gated
     return env
+
+
+# KI-026: this suite drives the REAL backups container via `docker compose run` against a
+# RUNNING compose stack (dev stack locally, threatactors-test under `make ci`). GitHub
+# Actions runs service containers instead: no compose project exists there, so
+# PGHOST=postgres cannot resolve inside the one-off container. Skip with a reason rather
+# than fail; the suite still runs in every local `make ci` integration tier.
+if not compose_stack_running(_compose_env()):
+    pytest.skip(
+        "requires a live compose stack with a running postgres service (dev stack, or "
+        "threatactors-test under `make ci`); GH Actions runs service containers instead "
+        "— see KI-026",
+        allow_module_level=True,
+    )
 
 
 def _compose_run(

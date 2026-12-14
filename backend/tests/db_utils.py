@@ -44,6 +44,33 @@ def dsn(db: str) -> str:
     return f"postgresql+asyncpg://{p['user']}:{p['password']}@{p['host']}:{p['port']}/{db}"
 
 
+def compose_stack_running(compose_env: dict[str, str]) -> bool:
+    """True when the target compose project has a RUNNING postgres service.
+
+    The backup-drill and backup-sidecar suites drive REAL containers (pg_dump/psql via
+    `compose exec`, the backups container via `compose run`) against a REAL compose
+    stack — the dev stack locally, threatactors-test under `make ci`. GitHub Actions
+    runs ephemeral SERVICE CONTAINERS instead: no compose project exists there, so
+    `PGHOST=postgres` cannot resolve and those suites cannot run remotely. They skip
+    with a reason instead of failing (KI-026) and still run in every local `make ci`
+    integration tier — the project's single source of gate truth.
+    """
+    try:
+        proc = subprocess.run(
+            ["docker", "compose", "ps", "--services"],
+            cwd=REPO_ROOT,
+            env={**os.environ, **compose_env},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0:
+        return False
+    return "postgres" in proc.stdout.split()
+
+
 def run_alembic(*args: str, db: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["DATABASE_URL"] = dsn(db)

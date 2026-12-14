@@ -199,7 +199,32 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
-## KI-025 — test_backup_drill depended on the host .env (POSTGRES_DB request) — CI integration FileNotFoundError (Minor, CLOSED 2026-12-14 — hermetic-keys fix; remote-green verification pending)
+## KI-026 — Backup suites require a live compose stack — impossible under GH Actions service containers (Minor, CLOSED 2026-12-14 — skip-with-reason; strategic alignment recommended)
+
+Found by run 49357610687 (2026-12-14): after the KI-024 redis fix, the integration tier still
+failed — this time in `test_backup_sidecar.py` (assertions on capture output) and behind it
+`test_backup_drill.py` (compose exec against a nonexistent project). Root cause: both suites
+drive REAL containers (`compose run backups`, `compose exec postgres`) against a REAL compose
+stack (dev stack locally; threatactors-test under `make ci`), while the GH Actions integration
+job runs ephemeral SERVICE CONTAINERS — no compose project exists there, so `PGHOST=postgres`
+cannot resolve. Fix: module-level skip with explicit reason when the target compose project has
+no running postgres (`db_utils.compose_stack_running()`), following the established
+skip_without_dns pattern — environmental premises skip, data-correctness never does. Both
+directions proven locally: stack up → 17/17 tests RUN and pass (no silent skipping); no stack →
+both suites skip with reason, exit 0.
+
+HONEST RECORD: third local/CI divergence caught at close-out (after KI-022 stale cache, KI-024
+redis 16-DB, KI-025 .env dependency) — all the same shape: the local gate assumed host state
+(cache, .env, compose stack) that CI does not have. The remote integration tier has never run
+green since P7-03. The two backup suites still run in EVERY local `make ci` (the single source
+of gate truth) but never remotely.
+
+STRATEGIC RECOMMENDATION (deliberately not implemented here — deserves its own careful cycle):
+align the CI integration job with `make ci`'s environment (bring up the compose test stack
+instead of bare service containers), eliminating the divergence class outright and letting the
+backup suites run remotely too. Until then, acceptance = remote-green + local `make ci` green.
+
+## KI-025 — test_backup_drill depended on the host .env (POSTGRES_DB request) — CI integration FileNotFoundError (Minor, CLOSED 2026-12-14 — hermetic-keys fix; see KI-026 for what the same run exposed next)
 
 Found by run 49357610687 (2026-12-14) — the first remote run to REACH the integration tier
 after the KI-022 lint fix and the KI-024 redis fix (both confirmed working in that run):
@@ -213,8 +238,9 @@ local drill suite 5/5 green (exit 0).
 HONEST RECORD: the remote integration tier has not run green since P7-03 (12-03) added this
 suite — masked in sequence by the lint failures (12-03→12-14, KI-022), then by the redis
 16-DB bug (KI-024), one defect per run. Same local/CI divergence class as KI-022/KI-024: the
-host .env is a local-only crutch the CI gate cannot see. Verification: remote green pending
-(scheduled one-shot check against the fix push).
+host .env is a local-only crutch the CI gate cannot see. Verification note: the fix push was
+superseded mid-verification — run 49357610687 proved the .env fix necessary but NOT sufficient
+(same run exposed KI-026's compose-stack premise behind it). Both now fixed.
 
 ## KI-024 — CI integration tier: redis service container lacked --databases 32 (Minor, CLOSED 2026-12-14 — step-run redis fix; remote-green verification pending)
 
