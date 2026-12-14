@@ -163,7 +163,9 @@ def test_corrupt_dump_fails_drill(side_db: str) -> None:
     assert first.returncode == 0, first.stderr[-400:]
     dump = _latest_dump()
 
-    corrupt = _compose_run("sh", "-c", f'head -c 200 "{dump}" > "{dump}.cut" && mv "{dump}.cut" "{dump}"')
+    corrupt = _compose_run(
+        "sh", "-c", f'head -c 200 "{dump}" > "{dump}.cut" && mv "{dump}.cut" "{dump}"'
+    )
     assert corrupt.returncode == 0, corrupt.stderr[-400:]
 
     proc = _compose_run(
@@ -182,7 +184,9 @@ def test_empty_database_dump_fails_drill_but_capture_survives(side_db: str) -> N
     try:
         proc = _compose_run(
             "sh", "/ops/scheduled-backup.sh",
-            env_extra={"PGDATABASE": EMPTY_DB, "RUN_ONCE": "1", "VERIFY_SCRATCH_DB": "p808_scratch_a"},
+            env_extra={
+                "PGDATABASE": EMPTY_DB, "RUN_ONCE": "1", "VERIFY_SCRATCH_DB": "p808_scratch_a"
+            },
         )
         out = proc.stdout + proc.stderr
         assert proc.returncode == 0, f"sidecar must survive a failed drill:\n{out}"
@@ -227,7 +231,9 @@ def test_dump_failure_recorded_in_status_file(side_db: str) -> None:
             "VERIFY_SCRATCH_DB": "p808_scratch_a",
         },
     )
-    assert proc.returncode == 0, f"sidecar must survive a failed capture:\n{proc.stdout}\n{proc.stderr}"
+    assert proc.returncode == 0, (
+        f"sidecar must survive a failed capture:\n{proc.stdout}\n{proc.stderr}"
+    )
     assert "FAILED" in (proc.stdout + proc.stderr).upper()
     status = _status_file()
     assert status.get("ok") is False, f"status file must report failure: {status}"
