@@ -19,7 +19,10 @@
 #   RUN_ONCE=1                 one capture+drill iteration, then exit (testing/CI)
 #   VERIFY_SCRATCH_DB          scratch DB for the drill (default threatactors_verify_scratch)
 #   BACKUP_INTERVAL_SECONDS    sleep between iterations (default 86400)
-#   BACKUP_KEEP_COUNT          dumps to keep (default 14; .sha256 sidecars pruned with them)
+#   BACKUP_KEEP_COUNT          dumps to keep (default 14; .sha256 sidecars pruned with them).
+#                              Must be a positive integer: an invalid value (non-numeric
+#                              or < 1) disables pruning for the run with a loud warning —
+#                              a misconfigured keep count never deletes dumps (QA-13 F-03).
 #
 # Honest scope: /dumps is a local volume — an off-host copy remains operator duty.
 set -eu
@@ -29,6 +32,21 @@ KEEP="${BACKUP_KEEP_COUNT:-14}"
 DB="${PGDATABASE:?PGDATABASE must be set}"
 SCRATCH="${VERIFY_SCRATCH_DB:-threatactors_verify_scratch}"
 RUN_ONCE="${RUN_ONCE:-}"
+
+# F-03 (QA review 13): validate BACKUP_KEEP_COUNT up front. QA measured 0, -1 and any
+# non-numeric string wiping EVERY dump including the fresh one ($((KEEP + 1)) → tail
+# -n +0/+1). Invalid → PRUNE stays 0: pruning is skipped entirely this run, with a
+# visible warning. The resident sidecar warns and keeps capturing — it must not
+# crash-loop on a misconfiguration, and it must never delete backups because of a typo.
+PRUNE=0
+case "$KEEP" in
+  '' | *[!0-9]*) ;;   # empty or non-numeric (covers negatives): invalid
+  *[1-9]*) PRUNE=1 ;; # a non-zero digit present → value is >= 1
+  *) ;;               # all zeros ("0", "00", ...): invalid
+esac
+if [ "$PRUNE" = 0 ]; then
+  echo "backup: WARNING — BACKUP_KEEP_COUNT='${KEEP}' is not a positive integer; pruning disabled for this run (default 14). Dumps are kept, never deleted, on a misconfigured keep count." >&2
+fi
 STATUS="/dumps/last-drill-status.json"
 mkdir -p /dumps
 
@@ -81,11 +99,16 @@ iterate() {
     fi
   fi
 
-  # Prune by count (newest kept). ls -1t is fine here: filenames are fixed-format UTC.
+  # Prune by count (newest kept) — ONLY after a successful capture AND only with a
+  # valid keep count (F-03, QA review 13: a failed capture or a misconfigured
+  # BACKUP_KEEP_COUNT must never delete dumps — "keeping prior dumps" has to be true
+  # exactly when it matters). ls -1t is fine here: filenames are fixed-format UTC.
   # Sidecars go with their dump — an orphaned .sha256 would poison any checksum sweep.
-  ls -1t /dumps/*.dump 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
-    rm -f "$old" "${old}.sha256" && echo "backup: pruned ${old}"
-  done
+  if [ "$PRUNE" = 1 ] && [ "$captured" = 1 ]; then
+    ls -1t /dumps/*.dump 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
+      rm -f "$old" "${old}.sha256" && echo "backup: pruned ${old}"
+    done
+  fi
 }
 
 while :; do
