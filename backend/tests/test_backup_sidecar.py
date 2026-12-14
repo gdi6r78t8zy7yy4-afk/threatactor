@@ -136,9 +136,17 @@ def side_db() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def _clean_volume(side_db: str) -> Iterator[None]:  # noqa: B008 — pytest idiom
     """Start and end each test with an empty dumps volume and no scratch DBs."""
-    _compose_run("sh", "-c", "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/last-drill-status.json")
+    _compose_run(
+        "sh", "-c",
+        "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/last-drill-status.json"
+        " /dumps/last-drill-status.json.tmp /dumps/.p808-*",
+    )
     yield
-    _compose_run("sh", "-c", "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/last-drill-status.json")
+    _compose_run(
+        "sh", "-c",
+        "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/last-drill-status.json"
+        " /dumps/last-drill-status.json.tmp /dumps/.p808-*",
+    )
     for db in ("threatactors_verify_scratch", "p808_scratch_a"):
         _drop(db)
 
@@ -257,8 +265,9 @@ def test_prune_removes_checksum_sidecars(side_db: str) -> None:
             },
         )
         assert proc.returncode == 0, proc.stderr[-400:]
-        # UTC timestamps are second-granularity — force a distinct filename.
-        _compose_run("sh", "-c", "sleep 1")
+        # F-07 (QA review 13): no sleep needed any more — mktemp-unique dump filenames
+        # make same-second captures structurally impossible to collide. (The old
+        # sleep-1 worked around the second-granularity hazard instead of fixing it.)
 
     # F-06 (QA review 13): assert prune by IDENTITY — the surviving sidecar must be the
     # survivor's OWN (dump name + ".sha256"); "1 dump + 1 sidecar" alone also passes when

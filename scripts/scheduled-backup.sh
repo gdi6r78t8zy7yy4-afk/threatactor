@@ -6,14 +6,20 @@
 # same principle as backup-drill.sh. Dumps immediately on start, then every
 # BACKUP_INTERVAL_SECONDS (default 86400 = daily), keeping the newest BACKUP_KEEP_COUNT
 # dumps (default 14) — each with a sha256 sidecar that is pruned alongside its dump.
-# Each dump is staged to a temp file and mv'd into place atomically: a killed run can
-# never leave a half-written "backup" that a restore would trust.
+# Each dump is staged via mktemp (unique per capture — $$ cannot disambiguate because
+# the sidecar container always runs as PID 1; QA-13 F-07) and mv'd into place
+# atomically: a killed run can never leave a half-written "backup" that a restore
+# would trust, and same-second captures can never silently overwrite each other.
 #
 # After EVERY successful capture the dump is drilled: verify-backup.sh recomputes the
-# checksum, restores it into a scratch database (VERIFY_SCRATCH_DB) and proves it is a
-# real platform database. A failed capture or a failed drill is recorded in
-# /dumps/last-drill-status.json {ok, ts, detail} and NEVER stops the loop — an unverified
-# dump still beats no dump, but a silently failing loop is worse than either.
+# checksum, restores it into a scratch database (VERIFY_SCRATCH_DB — marker-guarded:
+# the drill refuses any database it did not create) and proves it is a real platform
+# database. Failed captures, failed drills and even failed status writes are recorded
+# in /dumps/last-drill-status.json {ok, ts, detail} and do not stop the loop (QA-13
+# F-08) — an unverified dump still beats no dump, but a silently failing loop is worse
+# than either. Residual: an unexpected signal or container-level failure can still
+# kill the loop; `restart: unless-stopped` brings it back and the RUNBOOK monitoring
+# hook alerts on a missing/stale status file.
 #
 # Env knobs:
 #   RUN_ONCE=1                 one capture+drill iteration, then exit (testing/CI)
@@ -50,48 +56,80 @@ fi
 STATUS="/dumps/last-drill-status.json"
 mkdir -p /dumps
 
-# Strip JSON-hostile characters and truncate — the status file must always parse.
+# The status file must ALWAYS parse with json.loads, regardless of what PGDATABASE
+# contains (F-04, QA review 13): keep only printable ASCII — that strips JSON-hostile
+# control characters AND every non-ASCII byte, so the head -c truncation below can
+# never split a multi-byte sequence either. Fidelity loss in the detail string is
+# acceptable for a status marker.
 json_safe() {
-  printf '%s' "$1" | tr -d '"\\' | tr -d '\n\r\t' | head -c 300
+  printf '%s' "$1" | tr -d '"\\' | LC_ALL=C tr -d '\001-\037\177\200-\377' | head -c 300
 }
 
 # Atomic status write (same staging philosophy as the dumps themselves).
+# F-08 (QA review 13): a status-write failure must NEVER kill the loop — under
+# set -eu an unguarded printf/mv on a full or read-only /dumps would exit the script
+# before any status is recorded. Warn loudly instead; the monitoring hook alerts on a
+# missing/stale status file either way.
 write_status() { # $1=ok(true|false)  $2=detail
   tmp="${STATUS}.tmp"
-  printf '{"ok": %s, "ts": "%s", "detail": "%s"}\n' \
-    "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_safe "$2")" >"$tmp"
-  mv "$tmp" "$STATUS"
+  if printf '{"ok": %s, "ts": "%s", "detail": "%s"}\n' \
+      "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_safe "$2")" >"$tmp"; then
+    mv "$tmp" "$STATUS" \
+      || echo "backup: WARNING — could not publish status file to ${STATUS} (is /dumps full or read-only?)" >&2
+  else
+    echo "backup: WARNING — could not stage status file in /dumps (is it full or read-only?)" >&2
+  fi
 }
 
 iterate() {
   ts=$(date -u +%Y%m%dT%H%M%SZ)
-  out="/dumps/${DB}-${ts}.dump"
-  tmp="${out}.partial"
   captured=0
+  # F-07 (QA review 13): second-granularity filenames let same-second captures mv over
+  # each other silently. Every capture gets a mktemp-unique staging name whose random
+  # suffix also lands in the final filename — no two captures can ever collide, and
+  # concurrent sidecars cannot corrupt each other's staging file.
   # PGHOST/PGPORT/PGUSER/PGPASSWORD come from the service environment.
-  if pg_dump --format=custom --file="$tmp"; then
-    mv "$tmp" "$out"
-    captured=1
-    echo "backup: wrote ${out} ($(wc -c <"$out") bytes)"
+  if tmp=$(mktemp "/dumps/.p808-${ts}.XXXXXX"); then
+    out="/dumps/${DB}-${ts}-${tmp##*.}.dump"
+    if pg_dump --format=custom --file="$tmp"; then
+      # F-08: a failed install must not kill the loop — route into the failed path.
+      if mv "$tmp" "$out"; then
+        captured=1
+        echo "backup: wrote ${out} ($(wc -c <"$out") bytes)"
+      else
+        rm -f "$tmp"
+        echo "backup: FAILED for ${DB} — staged dump could not be installed into /dumps; keeping prior dumps" >&2
+        write_status false "capture failed for ${DB} (staged dump could not be moved into /dumps) - prior dumps kept"
+      fi
+    else
+      rm -f "$tmp"
+      echo "backup: FAILED for ${DB} — keeping prior dumps, retrying next interval" >&2
+      write_status false "capture failed for ${DB} (pg_dump error) - no drill this iteration; prior dumps kept"
+    fi
   else
-    rm -f "$tmp"
-    echo "backup: FAILED for ${DB} — keeping prior dumps, retrying next interval" >&2
-    write_status false "capture failed for ${DB} (pg_dump error) - no drill this iteration; prior dumps kept"
+    echo "backup: FAILED for ${DB} — cannot stage a dump in /dumps (full or read-only?); keeping prior dumps" >&2
+    write_status false "capture failed for ${DB} (cannot stage dump in /dumps) - prior dumps kept"
   fi
 
   if [ "$captured" = 1 ]; then
     # Checksum sidecar — the drill's integrity gate (standard sha256sum format).
     if sum=$(sha256sum "$out"); then
-      printf '%s\n' "$sum" >"${out}.sha256.tmp"
-      mv "${out}.sha256.tmp" "${out}.sha256"
-      echo "backup: checksum ${sum%% *}"
-      # Restore drill: checksum-first verify + platform proof (verify-backup.sh output
-      # flows through, so "verify-backup: OK" / its failure reason land in the logs).
-      if sh /ops/verify-backup.sh "$out" "$SCRATCH"; then
-        write_status true "capture ${out} verified - checksum match, clean restore into ${SCRATCH}, platform proof passed"
+      # F-08: sidecar write failures must not kill the loop either; without a sidecar
+      # the drill cannot run, so record the failure and keep the dump unverified.
+      if printf '%s\n' "$sum" >"${out}.sha256.tmp" && mv "${out}.sha256.tmp" "${out}.sha256"; then
+        echo "backup: checksum ${sum%% *}"
+        # Restore drill: checksum-first verify + platform proof (verify-backup.sh output
+        # flows through, so "verify-backup: OK" / its failure reason land in the logs).
+        if sh /ops/verify-backup.sh "$out" "$SCRATCH"; then
+          write_status true "capture ${out} verified - checksum match, clean restore into ${SCRATCH}, platform proof passed"
+        else
+          echo "VERIFY FAILED for ${out} — dump is not verified restorable; see verify-backup output above" >&2
+          write_status false "drill failed for ${out} - capture kept, restore not proven; investigate before trusting this dump"
+        fi
       else
-        echo "VERIFY FAILED for ${out} — dump is not verified restorable; see verify-backup output above" >&2
-        write_status false "drill failed for ${out} - capture kept, restore not proven; investigate before trusting this dump"
+        rm -f "${out}.sha256.tmp"
+        echo "VERIFY FAILED for ${out} — could not write the checksum sidecar; integrity cannot be established" >&2
+        write_status false "checksum sidecar unwritable for ${out} - dump kept unverified"
       fi
     else
       echo "VERIFY FAILED for ${out} — sha256sum failed; integrity cannot be established" >&2
@@ -107,6 +145,15 @@ iterate() {
   if [ "$PRUNE" = 1 ] && [ "$captured" = 1 ]; then
     ls -1t /dumps/*.dump 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
       rm -f "$old" "${old}.sha256" && echo "backup: pruned ${old}"
+    done
+    # F-06 (QA review 13): reap sidecars whose dump is gone — the count-based prune
+    # iterated *.dump only, so an orphan .sha256 (dump removed externally) survived
+    # forever and "would poison any checksum sweep". Only ever deletes .sha256,
+    # never a .dump. Gated like count-pruning: an invalid KEEP disables all deletion.
+    for side in /dumps/*.sha256; do
+      [ -e "$side" ] || continue
+      [ -f "${side%.sha256}" ] && continue
+      if rm -f "$side"; then echo "backup: reaped orphan sidecar ${side}"; fi
     done
   fi
 }
