@@ -103,9 +103,11 @@ services:
       retries: 6
       start_period: 10s
 
-  # KI-020: automated dump capture — opt-in via `docker compose --profile backups up -d`.
-  # Same pinned postgres image as the server (pg_dump version match); dumps land in the
-  # backup-dumps volume. Capture only: restore drills stay on-demand (backup-drill.sh).
+  # KI-020 / P8-08: automated dump capture + per-capture restore drill — opt-in via
+  # `docker compose --profile backups up -d`. Same pinned postgres image as the server
+  # (pg_dump version match); dumps + sha256 sidecars + last-drill-status.json land in the
+  # backup-dumps volume. Every capture is drilled by scripts/verify-backup.sh (checksum,
+  # scratch-DB restore, platform proof); failures are recorded, never fatal to the loop.
   backups:
     profiles: ["backups"]
     image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
@@ -118,6 +120,9 @@ services:
       PGDATABASE: ${POSTGRES_DB:-threatactors}
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
       BACKUP_KEEP_COUNT: ${BACKUP_KEEP_COUNT:-14}
+      # Scratch DB the post-capture restore drill restores into (dropped after the drill).
+      # NOTE: RUN_ONCE must NOT be set here — the resident sidecar must loop.
+      VERIFY_SCRATCH_DB: ${VERIFY_SCRATCH_DB:-threatactors_verify_scratch}
     volumes:
       - backup-dumps:/dumps
       - ./scripts:/ops:ro

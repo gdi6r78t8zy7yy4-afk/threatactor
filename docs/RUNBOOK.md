@@ -127,32 +127,98 @@ backup-drill: OK
 command re-run verifies whatever schema level you are on. The comparison query streams
 per-table aggregates rather than row data, so it scales to production volumes.)
 
-### Scheduled backups (KI-020, P7-05)
+### Scheduled backups (KI-020, P7-05; automated drill P8-08)
 
-Capture is automated via an opt-in sidecar — it does **not** join the default stack:
+Capture **and restore verification** are automated via an opt-in sidecar — it does **not** join the default stack:
 
 ```bash
 docker compose --profile backups up -d   # starts immediately-dumping loop (daily by default)
 BACKUP_INTERVAL_SECONDS=3600 BACKUP_KEEP_COUNT=48 docker compose --profile backups up -d
-docker compose exec backups ls -l /dumps  # dumps land in the backup-dumps volume
+docker compose exec backups ls -l /dumps  # dumps + .sha256 sidecars + last-drill-status.json
 ```
 
 The sidecar runs `pg_dump` inside the same pinned postgres image (version match), stages each
-dump to `.partial` then `mv`s atomically, and prunes by count (`BACKUP_KEEP_COUNT`, default 14).
-Verified live 2026-12-03: first dump written immediately (244 KB), `pg_restore --list` validates
-the archive. **Honest scope:** this automates capture only — restore verification stays on-demand
-(`scripts/backup-drill.sh`), there is no alerting on failed runs yet, and `/dumps` is a local
-volume: an off-host copy remains operator duty before this counts as disaster recovery.
+dump to `.partial` then `mv`s atomically, writes a standard `<dump>.sha256` sidecar, and prunes
+by count (`BACKUP_KEEP_COUNT`, default 14 — each sidecar is deleted together with its dump).
+
+**Every capture is followed by an automatic restore drill** (`scripts/verify-backup.sh`, same
+container, same pinned client/server versions):
+
+1. **Checksum first** — recompute the dump's sha256 and compare against the sidecar written at
+   capture time. A truncated or tampered dump fails here, before any database is touched.
+2. **Restore** — the dump is restored into a scratch database (`VERIFY_SCRATCH_DB`, default
+   `threatactors_verify_scratch`), which is dropped afterwards whatever the outcome.
+3. **Platform proof** — the restored database must contain `alembic_version` **and** a core table
+   (`threat_actor`) in `information_schema.tables`: a dump of the wrong or an empty database
+   restores cleanly, so checksum + restore alone cannot tell. Only a proven-restorable platform
+   database counts as verified.
+
+Every iteration writes `/dumps/last-drill-status.json` —
+`{"ok": true|false, "ts": "<UTC ISO-8601>", "detail": "<human summary>"}` — on success **and**
+on failed capture or failed drill. The sidecar loop never exits on failure: a broken capture or
+an unverified dump is *recorded*, not acted on by dying (an unverified dump still beats no dump).
+
+Env knobs (all optional; defaults wired in `docker-compose.yml`):
+
+| variable | default | meaning |
+|---|---|---|
+| `BACKUP_INTERVAL_SECONDS` | `86400` | sleep between capture iterations |
+| `BACKUP_KEEP_COUNT` | `14` | dumps kept; `.sha256` sidecars are pruned with their dump |
+| `VERIFY_SCRATCH_DB` | `threatactors_verify_scratch` | scratch DB the drill restores into (dropped after) |
+| `RUN_ONCE` | unset | `1` = exactly one capture+drill iteration then exit — testing only; never set it on the resident sidecar |
+
+**Monitoring hook** — alert unless the newest drill is `ok` AND fresh (example for host cron or
+any monitor that can run a shell; `ts` older than 2× the dump interval = stale). Uses a one-off
+`run` container so it works whether or not the sidecar is resident (sidecar down ⇒ no status
+file ⇒ alert):
+
+```bash
+docker compose run --rm --no-deps backups sh -c '
+  s=$(cat /dumps/last-drill-status.json 2>/dev/null) || { echo "ALERT: no last-drill-status.json — sidecar down or never ran"; exit 1; }
+  printf %s "$s" | grep -q "\"ok\": true" || { echo "ALERT: last drill not ok — $s"; exit 1; }
+  ts=$(printf %s "$s" | sed -n "s/.*\"ts\": \"\([^\"]*\)\".*/\1/p")
+  cutoff=$(date -u -d "@$(( $(date +%s) - 172800 ))" +%Y-%m-%dT%H:%M:%SZ)   # 48h — tune to 2× your interval
+  if [ "$ts" \< "$cutoff" ]; then echo "ALERT: last drill stale (ts=$ts before $cutoff)"; exit 1; fi
+  echo "backup drill OK (ts=$ts)"
+'
+```
+
+Verified live 2026-12-14 (P8-08) on the dev stack — a `RUN_ONCE=1` pass against the live dev
+database, then a standalone drill against a 200-byte-truncated copy of the dump:
+
+```text
+backup: wrote /dumps/threatactors-20261214T143445Z.dump (522633 bytes)
+backup: checksum f71d28f0ece79738035fe8179a0308785839b7f56e70f3173ad18b7588305f66
+verify-backup: checksum OK (f71d28f0ece79738035fe8179a0308785839b7f56e70f3173ad18b7588305f66)
+verify-backup: OK (p808_smoke restored from /dumps/threatactors-20261214T143445Z.dump, platform proof passed)
+verify-backup: FAILED — checksum mismatch for /dumps/threatactors-20261214T143445Z.dump.corruptdemo — expected f71d…05f66, recomputed 2861…68f (dump truncated or tampered?)
+```
+
+The success path exited 0 with `/dumps/last-drill-status.json` recording `ok=true`; the truncated
+copy was refused at the checksum gate (exit 1) before any restore. The monitoring hook above was
+exercised both ways the same day: fresh `ok=true` status → `backup drill OK`, missing status file
+→ `ALERT … sidecar down or never ran` (exit 1).
+
+**Honest residual scope:** dumps still live on a same-host volume — a disk loss takes source and
+dumps together, and off-host copies remain operator duty before this counts as disaster recovery.
+The sidecar drill proves *restorability*; deeper content verification (per-table row counts +
+md5 over ordered full-row text) stays available on demand via `scripts/backup-drill.sh`. The full
+sidecar contract is pinned by `backend/tests/test_backup_sidecar.py` (real scripts, real sidecar
+container: success path, corrupt-dump refusal, wrong-database refusal, prune pairing, failure
+marker).
 
 ### RPO note — honest current state
 
-**Capture is automated (P7-05), verification and off-host copies are not.** With the `backups`
-profile running, realistic RPO is ≤ one dump interval; without it, backups are manual-trigger
-only. Incident planning must assume: dumps exist only on the same host volume as the database,
-no alerting fires when a dump fails, and no restore has been verified automatically. Operators
-should still:
+**Capture and per-capture restore verification are automated (P7-05 capture, P8-08 drill);
+off-host copies and alerting are not.** With the `backups` profile running, realistic RPO is
+≤ one dump interval and every kept dump has been checksum-verified and restored into a scratch
+database at capture time; without the profile, backups are manual-trigger only. Incident planning
+must assume: dumps exist only on the same host volume as the database, and nothing pages anyone
+when a capture or drill fails — `last-drill-status.json` records it, and the monitoring hook
+above is how you turn that into a page. Operators should still:
 
-1. Run `scripts/backup-drill.sh <prod-db> KEEP_DUMP=1` before any schema migration or deploy;
+1. Run `scripts/backup-drill.sh <prod-db> KEEP_DUMP=1` (row-level content verification) before
+   any schema migration or deploy — the sidecar drill proves restorability, not data fidelity;
 2. Treat kept dumps and `/dumps` as sensitive material (full intelligence data, TLP applies);
 3. Copy recent dumps off-host on whatever cadence the agreed RPO demands — nothing does this yet.
 
@@ -191,7 +257,7 @@ Operational consequences:
 | Endpoints 500 but healthz green, fresh-ish stack | DB behind schema head — run `make migrate`; if it fails with `No 'script_location' key`, the image regressed (see Migrations note) | fixed P7-04; watch for regression |
 | Login returns 422 `csrf_missing` on a state-changing call | Cookie-auth mutation without `X-CSRF-Token` header — frontend handles this; curl/scripts must replay the `csrf_token` cookie as that header | by design (ADR-009) |
 | Login 429 after repeated failures | Auth rate limiting per email+window — wait for window expiry or clear `login:rl:*` keys in redis | by design |
-| No recent dumps despite `backups` profile | Sidecar not running (`docker compose --profile backups ps`) or pg_dump failed — check `docker compose logs backups`; run drill manually meanwhile | KI-020 mitigated, open (no alerting) |
+| No recent dumps despite `backups` profile, or `last-drill-status.json` shows `ok=false` | Sidecar not running (`docker compose --profile backups ps`) or capture/drill failed — check `docker compose logs backups` and the status `detail`; run `scripts/backup-drill.sh` manually meanwhile | KI-020 mitigated; per-capture drill automated P8-08 (alerting still operator-wired — see monitoring hook) |
 | Session cookie captured / token replay window | Access tokens are short-lived but there is a bounded rebinding window for stolen cookies; ports bind 127.0.0.1 only, so exploitation needs local access | KI-019 accepted risk (P7-05 triage) |
 | Audit/collection_run rows piling into `*_default` partition after 2027-12 | Automated since P8-01: worker cron calls `ensure_future_partitions(3)` daily (03:15 UTC). Manual catch-up if the worker was down for months: `SELECT ensure_future_partitions(N);`. Inserts NEVER failed — DEFAULT partitions absorb them; check with `SELECT count(*) FROM audit_log_default` growth | KI-005 closed P8-01 |
 | Refresh rate limiting wrong when behind a proxy (all clients share one bucket, or spoofed XFF minting buckets) | Set `TRUSTED_PROXY_HOPS=N` where N = exactly the proxy hops you own (1 for a single nginx). Default 0 ignores XFF entirely. Garbage in the chain falls back to socket IP — never a bypass. Wrong N = rate-limit bypass; see .env.example warning | KI-007 closed P8-04 |
