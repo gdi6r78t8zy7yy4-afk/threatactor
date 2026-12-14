@@ -104,6 +104,22 @@ Phase 2+ tasks are decomposed into this register at phase start (PM writes crite
   duplicates at worst; 8/9-containing values abort only the prune subshell, zero deletions,
   sidecar exits 0). Status → DONE.
 
+- 2026-12-14 P8-08 remediation + re-review + orchestrator verification recorded (first
+  remediation dispatch died context-exhausted with zero work committed — fresh self-contained
+  brief dispatched; infra subagent delivered all nine findings in 5 commits 7c513ce..d9def1a,
+  red-test-first with TDD order intact; two implementer catches against the review itself:
+  $$=PID 1 under compose run (F-07 fix would have been inert → mktemp staging, proven with
+  two same-second concurrent captures) and busybox tr [:print:] outputs nothing (F-04 →
+  probe-verified octal-range ASCII filter). QA scoped re-review ACCEPT (f3fbc96): all 9 CLOSED
+  with reproduced proofs (gate-neutered mutant now fails hardened test; precious DBs refused
+  AND untouched incl. trap-on-refusal-path; KEEP edge values warn + prune nothing), 4 design
+  deviations verified justified, F-10 filed Minor non-blocking → KI-021. Orchestrator
+  verification: commit scope 5 files / zero app surface, both scripts read in full (marker
+  guard fail-safe on every DROP path), sidecar 12 passed + unit 98 passed + ruff 0 (exit codes
+  echoed), live dev-stack demo reproduced. Evidence folded: TEST_RESULTS rows, KI-020 final
+  state (MITIGATED — residual off-host copies + alert wiring), KI-021, RUNBOOK evidence-block
+  refresh. PM acceptance: cec8c0f (entry above).
+
 - 2026-12-14 P8-08 QA review 13: REJECT (independent qa-security-engineer subagent;
   docs/reviews/13-p8-08-qa.md, commit 84d27f6). 3 Major — F-01 checksum-gate test vacuous
   (mutation-proven: neutered gate still passes test 2), F-02 drill DROPs any identifier-safe

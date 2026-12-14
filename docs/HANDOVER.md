@@ -1,7 +1,8 @@
-# Handover — PROJECT COMPLETE: Phases 0–7 delivered (2026-12-03)
+# Handover — PROJECT COMPLETE: Phases 0–8 delivered (2026-12-14)
 
 Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
-`docs/TEST_RESULTS.md`. All reviews/acceptances are self-reviewed per ADR-013.
+`docs/TEST_RESULTS.md`. Phase 0–P8-07 reviews/acceptances are self-reviewed per ADR-013;
+P8-08 and P8-09 ran through the restored independent pipeline per ADR-027.
 
 ## Where we are
 
@@ -15,6 +16,39 @@ Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 | 5 — Visualisation | DONE — backend (graph/matrix/analytics feeds, widget registry + layout persistence) + frontend (P5-05 dashboard grid, P5-06 actor workspace w/ xyflow canvas, P5-07 matrix/timeline/targeting/vuln UIs). KI-017 egress outage resolved |
 | 6 — Reporting | DONE — report domain/lifecycle w/ publish freeze, reference integrity, TLP export boundary (ADR-024 suite), md/json/docx/pdf export on shared block model (ADR-025), reports list + builder UI |
 | 7 — Hardening | DONE — authz matrix audit + security probes (P7-01), perf indexes + docs/PERFORMANCE.md (P7-02), restore drill w/ checksum verification (P7-03), clean-clone deploy verification + demo seeder + image migration-asset fix (P7-04), final acceptance + KI triage + backup sidecar (P7-05) |
+| 8 — KI remediation + execution-model transition | DONE (2026-12-14) — all 9 KI-remediation tasks closed (partition maintenance, updated_at trigger, connect-time SSRF gate, trusted-proxy rate limiting, no-committed-secrets, refresh resilience, queued connector execution, backup restore-drill automation, coverage greenlet config); ADR-027 re-enabled subagents and restored independent QA/PM gates — proven on P8-08 (first independent REJECT → red-first remediation → re-review ACCEPT → PM ACCEPT) |
+
+## Phase 8 close-out & operating notes (2026-12-14) — supersedes the P7 residual/follow-up lists below
+
+### What Phase 8 changed
+
+Every open or accepted-with-defect KI was dispositioned (details in ROADMAP Phase 8 + TASKS History): automated partition maintenance (0022 + first arq cron), users.updated_at trigger (0023), connect-time SSRF gate closing the rebinding TOCTOU, trusted-proxy XFF rate-limit keying (fail-closed), zero committed secrets (static-scan gate + per-run random demo passwords), refresh network resilience (fail-closed preserved), connector execution moved to the arq queue (202 + worker adoption + advisory-lock dedup), backup restore-drill automation with marker-guarded scratch identity + failure marker + monitoring hook (KI-020 → Mitigated), and coverage greenlet config (KI-015 resolved — HTTP-driven attribution 46.9%→92.0% for entity_merge_service; the fix also disproved KI-015's own control-module claim, amended honestly).
+
+### Execution model (ADR-027) and the P8-08 proving ground
+
+P8-08/P8-09 ran through the restored pipeline: specialist subagent → orchestrator verification (diffs read, suites re-run, live demos reproduced — no blind acceptance) → **independent** QA review → **independent** PM acceptance. P8-08 earned its keep immediately: independent QA REJECTed with 3 Majors, each reproduced by mutation or live destruction (a vacuous checksum-gate test; a drill that DROPped any identifier-safe database and reported OK; a KEEP-count typo that deleted every dump). Remediation was red-test-first (9 findings closed, including two implementer catches against the review itself: `$$` is PID 1 under `compose run`, and busybox `tr [:print:]` outputs nothing), the scoped re-review ACCEPTed with all proofs reproduced, and PM accepted after an independent suite re-run. Under the old self-review model these three would very likely have shipped as DONE. All P0–P8-07 work remains honestly labelled self-reviewed.
+
+### Health at close-out
+
+Backend: 699 tests (98 unit + 601 integration, incl. the 12-test backup-sidecar suite); ruff/mypy/bandit clean with echoed exit codes per task; QA re-review + PM acceptance independently re-ran the load-bearing suites. Frontend: 83 vitest passed, logic coverage ~96%. Coverage config now uses greenlet-aware tracing (P8-09). Final full-chain gate run: recorded in docs/TEST_RESULTS.md (2026-12-14).
+
+### Residual open items (all Minor, all documented)
+
+| item | state | revisit trigger |
+|---|---|---|
+| KI-020 residual: dumps same-host only; monitoring hook not wired to an alerting system | Mitigated (capture + drill + marker automated) | any production go-live |
+| KI-021: leading-zero BACKUP_KEEP_COUNT misparse (octal / prune-subshell abort — safe direction, pruning silently skipped) | Open, non-blocking (PM-accepted disposition) | any future edit of scheduled-backup.sh |
+
+### Priority follow-ups if work resumes
+
+1. **MapLibre geo revisit** (carried from Phase 5/7): upgrade the targeting choropleth beyond ECharts if geo fidelity deepens.
+2. **Production go-live prep** (if pursued): off-host backup copies + alert wiring (KI-020 residual), per-service DB roles (KI-003 wontfix revisit), proxy config for TRUSTED_PROXY_HOPS (KI-007 closure assumes exactly-N hops you own).
+3. **KI-021 one-liner** (leading-zero rejection in the F-03 case pattern) — fold into the next scheduled-backup.sh touch.
+4. No open Criticals or Majors anywhere in the register.
+
+### Standing caveats for future maintainers
+
+P8-08/P8-09 carry independent QA + PM acceptance (ADR-027); everything earlier (P0–P8-07) was self-reviewed per ADR-013 — treat those "DONE"s as "implemented + verified by the same agent" and re-verify anything load-bearing before trusting it operationally. Analytical integrity rules (AGENTS.md §5) apply to any new features: provenance, TLP preservation, no auto-attribution from shared infra alone.
 
 ## Phase 5 backend close-out (P5-01..P5-04)
 

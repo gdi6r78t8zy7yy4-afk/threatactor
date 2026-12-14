@@ -181,12 +181,35 @@ dependencies (react-grid-layout, @xyflow/react, echarts). Backend work is unaffe
 full Phase 5 backend (P5-01..P5-04) shipped during the outage. No workaround attempted:
 pushing or installing through untrusted relays would violate provenance/security rules.
 
-## KI-020 — No automated backup schedule; RPO is manual-trigger only (Minor, Open — capture automated P7-05, drill/off-host remain manual)
-`scripts/backup-drill.sh` proves dump→restore integrity on demand, but nothing schedules it.
-Worst-case data loss equals time since the last manual dump — potentially unbounded. Proper fix:
-nightly `pg_dump` to durable storage + weekly automated drill wired into CI or cron, with alerting
-on non-zero exit. Deliberately left open at P7 close-out rather than shipping half-automated infra;
+## KI-020 — No automated backup schedule; RPO is manual-trigger only (Minor, MITIGATED 2026-12-14 — residual: off-host copies + alert wiring are operator duty)
+
+FINAL STATE (P8-08, PM ACCEPT cec8c0f): capture automated via the opt-in `--profile backups`
+sidecar (P7-05) — atomic nightly dumps with sha256 sidecars — AND every capture is now
+automatically RESTORE-DRILLED (P8-08): checksum-first verification, scratch-DB restore behind
+a marker-based identity guard (the drill refuses any database it did not create — QA review 13
+F-02, production-destruction reproduction fixed), platform proof (alembic_version + core
+tables), and a `/dumps/last-drill-status.json {ok, ts, detail}` failure marker on every path
+including failed captures. Monitoring hook documented in RUNBOOK and tested in all four states
+(fresh ok=true → 0; missing/stale/ok=false → alert non-zero). RPO is now bounded to one dump
+interval whenever the sidecar profile runs. RESIDUAL (unchanged, revisit trigger = any
+production go-live): dumps live on a same-host volume — off-host copies remain an operator
+responsibility, and the monitoring hook must be wired to an actual alerting system.
+Original note: `scripts/backup-drill.sh` proves dump→restore integrity on demand, but nothing
+scheduled it. Worst-case data loss equals time since the last manual dump — potentially
+unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
+
+## KI-021 — BACKUP_KEEP_COUNT leading-zero values misparse (Minor, Open 2026-12-14 — non-blocking, fold into next scheduled-backup.sh touch)
+
+QA review 13 finding F-10 (re-review f3fbc96, dispositioned ACCEPT-as-recorded by PM cec8c0f):
+the F-03 validation accepts `014` (contains a nonzero digit → PRUNE=1) but `$((KEEP + 1))`
+evaluates leading-zero values as OCTAL in busybox ash → bounded over-prune of ~2 older
+duplicate dumps. Worse: `09`/`018`/`0078` are fatal arithmetic syntax errors that abort the
+prune subshell — direction SAFE (nothing deleted, sidecar exits 0, pruning silently skipped
+with no warning beyond the shell error). Reproduction + measurements: docs/reviews/13-p8-08-qa.md
+re-review section. Fix candidate: reject leading zeros in the F-03 case pattern (one line) —
+deliberately not shipped post-ACCEPT to avoid an unreviewed change at close-out; QA judged
+non-blocking and the trigger is any future edit of the script.
 
 ## KI-019 — SSRF connect-time rebinding window (Closed 2026-12-03)
 

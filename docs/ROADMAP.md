@@ -83,10 +83,14 @@ Security review incl. authz matrix audit + SSRF/injection/XSS probes, perf tunin
 monitoring polish, runbooks, final acceptance suite. Revisit MapLibre decision here if geo fidelity warrants.
 Acceptance: no open Criticals · clean-clone deploy documented · restore drill recorded.
 
+## Phase 8 — KI remediation + execution-model transition · DONE (2026-12-14) — P8-01..P8-09 complete; every open/accepted KI dispositioned; ADR-027 restores the independent pipeline
+
+Registered 2026-12-03 by PM per user directive: fix all remaining known issues one-by-one under the same TDD/PM-gate pipeline. Delivered: automated partition maintenance for audit_log+collection_run (migration 0022 + first real arq cron job — KI-005); users.updated_at DB trigger (0023 — KI-006, issue was worse than recorded); connect-time SSRF gate closing the DNS-rebinding TOCTOU (KI-019); trusted-proxy XFF rate-limit keying with fail-closed fallback (KI-007); zero committed secrets with a static-scan gate (KI-010); refresh network resilience with fail-closed preservation (KI-011); connector execution moved to the arq queue (KI-016 — migration 0024, advisory-lock dedup after the partitioned-unique-index pivot); backup restore-drill automation + failure marker (KI-020 → Mitigated — marker-guarded scratch identity, checksum-first drill, status file, monitoring hook); coverage greenlet config (KI-015 resolved — HTTP-driven attribution 46.9%→92.0%, plus an honest correction disproving KI-015's own control-module claim). Execution model: ADR-027 (2026-12-14) re-enabled subagents (user request queue removed the one-query constraint), restoring independent QA/PM gates. **P8-08 is the pipeline's proving ground: the first task REJECTed by independent QA (3 Majors, each reproduced with real mutations and real DB destruction) and fully remediated red-test-first (9 findings closed, re-review ACCEPT, PM ACCEPT).** Residuals: KI-020 off-host copies + alert wiring (operator duty, production-go-live trigger), KI-021 leading-zero KEEP misparse (Minor, non-blocking).
+
 ## Standing policies
 
 TDD per ADR-005 · PM gate on every task · one LLM session at a time + 15-min autonomous backoff (ADR-008) · honest status in TASKS.md.
 
 ---
 
-**Project status: COMPLETE (2026-12-03).** Phases 0–7 delivered; `make ci` green (unit 90 / integration 570 / authz 319 / vitest 80 / coverage gate), e2e smoke 4/4 vs live stack, clean-clone deploy PASS recorded. Residual open items are Minor and documented in KNOWN_ISSUES/RUNBOOK; priority follow-ups for any future work are listed in HANDOVER.
+**Project status: COMPLETE (2026-12-14).** Phases 0–8 delivered; every KI in the register is closed or explicitly dispositioned (residuals: KI-020 off-host copies + alert wiring — operator duty at any production go-live; KI-021 Minor, non-blocking). Final full-chain `make ci` run: recorded in docs/TEST_RESULTS.md (2026-12-14). Priority follow-ups for any future work are listed in HANDOVER (Phase 8 close-out section). P8-08/P8-09 carry independent QA + PM acceptance per ADR-027; earlier phases were self-reviewed per ADR-013 (honest labelling throughout).

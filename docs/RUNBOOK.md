@@ -198,21 +198,24 @@ docker compose run --rm --no-deps backups sh -c '
 '
 ```
 
-Verified live 2026-12-14 (P8-08) on the dev stack — a `RUN_ONCE=1` pass against the live dev
-database, then a standalone drill against a 200-byte-truncated copy of the dump:
+Verified live 2026-12-14 (P8-08 post-remediation) on the dev stack — a `RUN_ONCE=1` pass
+against the live dev database, then a standalone drill against a 200-byte-truncated copy of the
+dump (sidecar copied alongside, so the mismatch is detected at the gate):
 
 ```text
-backup: wrote /dumps/threatactors-20261214T143445Z.dump (522633 bytes)
-backup: checksum f71d28f0ece79738035fe8179a0308785839b7f56e70f3173ad18b7588305f66
-verify-backup: checksum OK (f71d28f0ece79738035fe8179a0308785839b7f56e70f3173ad18b7588305f66)
-verify-backup: OK (p808_smoke restored from /dumps/threatactors-20261214T143445Z.dump, platform proof passed)
-verify-backup: FAILED — checksum mismatch for /dumps/threatactors-20261214T143445Z.dump.corruptdemo — expected f71d…05f66, recomputed 2861…68f (dump truncated or tampered?)
+backup: wrote /dumps/threatactors-20261214T170831Z-AkpnIl.dump (522633 bytes)
+backup: checksum 84e1082b1ef9467c7c037107cd41f58c2a118f0bb4b5aff27e8790aac7276cf3
+verify-backup: checksum OK (84e1082b1ef9467c7c037107cd41f58c2a118f0bb4b5aff27e8790aac7276cf3)
+verify-backup: OK (p808_runbook_demo restored from /dumps/threatactors-20261214T170831Z-AkpnIl.dump, platform proof passed)
+verify-backup: FAILED — checksum mismatch for /dumps/threatactors-20261214T170831Z-AkpnIl.dump.corruptdemo — expected 84e1082b…76cf3, recomputed 2e3508b2…7749 (dump truncated or tampered?)
 ```
 
-The success path exited 0 with `/dumps/last-drill-status.json` recording `ok=true`; the truncated
-copy was refused at the checksum gate (exit 1) before any restore. The monitoring hook above was
-exercised both ways the same day: fresh `ok=true` status → `backup drill OK`, missing status file
-→ `ALERT … sidecar down or never ran` (exit 1).
+(The `-AkpnIl` suffix is the F-07 mktemp uniqueness component — same-second captures can no
+longer overwrite each other.) The success path exited 0 with `/dumps/last-drill-status.json`
+recording `ok=true`; the truncated copy was refused at the checksum gate — exit 1, pinned by
+`test_corrupt_dump_fails_drill` (mutation-verified: the hardened test fails against a
+gate-neutered script). The monitoring hook above was exercised both ways: fresh `ok=true` status
+→ `backup drill OK`, missing status file → `ALERT … sidecar down or never ran` (exit 1).
 
 **Honest residual scope:** dumps still live on a same-host volume — a disk loss takes source and
 dumps together, and off-host copies remain operator duty before this counts as disaster recovery.
