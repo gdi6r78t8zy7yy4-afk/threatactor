@@ -80,6 +80,14 @@ Phase 2+ tasks are decomposed into this register at phase start (PM writes crite
 | P8-09 | KI-015: attempt coverage greenlet concurrency config | P3 | qa-security-engineer | P7-05 | Try [tool.coverage] concurrency=greenlet in pyproject; if attribution improves without suite breakage, keep + document; if not, revert and record honest outcome — task closes either way with evidence | — | — | — | READY |
 ## History
 
+- 2026-12-14 Execution model changed per user directive (ADR-027, supersedes ADR-013): subagents
+  re-enabled for implementation/QA/PM work, dispatched ONE at a time (LM Studio load constraint
+  retained); QA/PM reviewer independence restored. AGENTS.md §1 + DECISIONS.md updated. Phase 8
+  remainder (P8-08, P8-09) will run through the full pipeline and be recorded as independently
+  reviewed; P0–P8-07 remain honestly labelled self-reviewed. Resuming plan: baseline check →
+  P8-08 (red test for backup-drill sidecar already drafted, untracked) → P8-09 → close-out →
+  push 22 unpushed commits.
+
 - 2026-12-03 P8-07 DONE (inline per ADR-013; self-reviewed). KI-016 closed. Honest notes: (a) the planned partial unique index for dedup was IMPOSSIBLE — collection_run is range-partitioned on started_at and PG requires partition-key inclusion in unique indexes; caught at first migration run, pivoted to pg_advisory_xact_lock+check (race-tested); (b) enum value addition needed alembic's autocommit_block — 'queued' literal can't be used inside the same transaction that adds it; (c) eager create_pool in lifespan broke 4 unrelated test modules (hermetic DNS stubs make unreachable redis hang startup) → lazy ArqRedis.from_url, matching the app's documented lazy-client philosophy; (d) concurrency race test added during green as a mechanism pin — the red commit covered the contract but not the lock itself; (e) live e2e connector fetch blocked by KI-017 host DNS recurrence mid-task — queued→running→failed-with-bounded-summary still proved the full pipeline, and Playwright smoke unaffected.
 
 - 2026-12-03 P8-06 DONE (inline per ADR-013; self-reviewed). KI-011 closed. Honest notes: (a) the third test (HTTP 401 → immediate logout, no retry) passes at red by design — it pins the fail-closed half of the contract so a future 'retry everything' refactor can't silently reintroduce token replay; (b) tests inject failures by wrapping global fetch around msw, so they exercise exactly the no-HTTP-response path jsdom cannot produce naturally; (c) e2e was not extended — simulating a mid-flight network drop in Playwright is flake-prone and the unit tier covers the state machine exhaustively.

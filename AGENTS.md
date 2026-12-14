@@ -8,15 +8,18 @@ Read this file before doing any work in this repository. All agents follow it.
 
 ## 1. Execution policy (non-negotiable)
 
-- **NO SUBAGENTS (user directive, 2026-12-01).** All work — implementation, QA/security review,
-  PM acceptance — is performed inline in the primary session, single-threaded. Role agents under
-  `.opencode/agents/` remain as documentation of responsibilities; skills are loaded into this
-  session and applied directly instead of delegating to role sessions. Reviews that were formerly
-  independent (QA, PM) become explicit self-review passes — record them honestly in TASKS.md as
-  self-reviewed; never present a self-check as an independent verification.
+- **Subagents enabled, dispatched one at a time (user directive, 2026-12-14 — supersedes the
+  2026-12-01 no-subagents directive, see ADR-027).** Role agents under `.opencode/agents/` may be
+  dispatched for implementation, QA/security review and PM acceptance; QA/PM reviews are therefore
+  genuinely independent again (a reviewer must never review the code its own session produced).
+  Dispatch exactly ONE subagent at a time and wait for its result before the next — the original
+  reason for inline-only work (concurrent LM Studio load) still applies. Skills are loaded into
+  the primary session and applied directly. Tasks completed under the old model remain recorded
+  honestly as self-reviewed; new work records who did what.
 - **One tool call per message, always.** Never batch parallel tool calls — concurrent dispatch
-  has been observed as concurrent LM Studio load. Sequential single calls only. Consolidate
-  deterministic work into one larger shell command rather than several small ones.
+  has been observed as concurrent LM Studio load. Sequential single calls only (this includes
+  subagent dispatch). Consolidate deterministic work into one larger shell command rather than
+  several small ones.
 - **Context discipline (local model).** Load only the skills relevant to the current task; keep
   file reads scoped with offset/limit or grep; produce concise outputs. On any LLM failure: stop,
   schedule a +15-minute automation timer, continue autonomously when it fires with reduced context.
