@@ -67,7 +67,11 @@ def bk_db() -> Iterator[str]:
 
 def _run_drill(*args: str, skip_dump: bool = False) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    keys = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+    # POSTGRES_DB is deliberately NOT requested: backup-drill.sh only uses it as the
+    # DEFAULT source-DB argument, and every call site passes SRC_DB explicitly. Requesting
+    # it made this suite depend on the host .env — gitignored and absent on CI, so the
+    # integration tier died here with FileNotFoundError (KI-025, run 49357610687).
+    keys = ("POSTGRES_USER", "POSTGRES_PASSWORD")
     env.update({k: env_file_value(k) for k in keys})
     # Under `make ci` the integration tier runs against the ephemeral TEST stack
     # (POSTGRES_PORT != 5432): scratch DBs live there, so the drill's compose exec must

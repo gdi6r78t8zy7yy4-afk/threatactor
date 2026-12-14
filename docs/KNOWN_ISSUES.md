@@ -199,6 +199,23 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
+## KI-025 — test_backup_drill depended on the host .env (POSTGRES_DB request) — CI integration FileNotFoundError (Minor, CLOSED 2026-12-14 — hermetic-keys fix; remote-green verification pending)
+
+Found by run 49357610687 (2026-12-14) — the first remote run to REACH the integration tier
+after the KI-022 lint fix and the KI-024 redis fix (both confirmed working in that run):
+`test_backup_drill.py::_run_drill` requested POSTGRES_DB via env_file_value, which the CI
+workflow env block does not set. Locally the gitignored .env silently supplied it; on CI
+there is no .env → FileNotFoundError. The requested value was dead weight: backup-drill.sh
+uses POSTGRES_DB only as the DEFAULT source-DB argument, and all five call sites pass SRC_DB
+explicitly. Fix: request only POSTGRES_USER/POSTGRES_PASSWORD (the values actually used);
+local drill suite 5/5 green (exit 0).
+
+HONEST RECORD: the remote integration tier has not run green since P7-03 (12-03) added this
+suite — masked in sequence by the lint failures (12-03→12-14, KI-022), then by the redis
+16-DB bug (KI-024), one defect per run. Same local/CI divergence class as KI-022/KI-024: the
+host .env is a local-only crutch the CI gate cannot see. Verification: remote green pending
+(scheduled one-shot check against the fix push).
+
 ## KI-024 — CI integration tier: redis service container lacked --databases 32 (Minor, CLOSED 2026-12-14 — step-run redis fix; remote-green verification pending)
 
 Found by the first remote CI run after the KI-022 lint fix (run 49350442383, 2026-12-14): the
@@ -219,8 +236,9 @@ and the last green run (12-02, KI-012's evidence) predates the dashboard module.
 the local/CI divergence is the same failure class as KI-022 (two gate implementations drifting
 apart; only remote verification caught it). Unaffected and deliberately unchanged:
 authz-matrix (test_authz.py uses /15 — valid on 16 DBs) and alembic-fresh (no redis usage).
-Verification: remote green pending (scheduled one-shot check aut_275a4b244001aoGvVpFDRB1leO
-replaced by a follow-up after the fix push).
+Verification: run 49357610687 confirmed the redis fix WORKS (step "start redis with 32
+databases" ✓); the run then surfaced a second latent defect behind it — KI-025 (test suite's
+.env dependency). Remote green still pending against the KI-025 fix push.
 
 ## KI-023 — Flaky byte-equality assertion in the docx export test (Minor, CLOSED 2026-12-14 — fixed per ADR-025)
 
