@@ -199,6 +199,20 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
+## KI-023 — Flaky byte-equality assertion in the docx export test (Minor, CLOSED 2026-12-14 — fixed per ADR-025)
+
+`test_reports.py::test_docx_export_structure_banner_and_refs` asserted `ok.content == r.content`
+between two live docx exports separated by an argon2 login round-trip. python-docx stamps ZIP
+entries with the CURRENT time and DOS-time granularity is 2 seconds — any pair of renders
+straddling a tick differs byte-wise. Proven 2026-12-14: same-tick renders identical; across-tick
+differ at **byte 10** — the exact index of the CI failure. The test passed ~6 full-suite runs by
+tick-phase luck, then failed the final make-ci acceptance run. The byte assertion also conflicted
+with ADR-025, which scopes docx/pdf determinism as STRUCTURAL ("container metadata is not part of
+the analytical record"). Fix: assert parsed-back paragraph-level equivalence (the ADR-025
+contract) instead of byte equality — the intent (reader and analyst receive identical rendered
+content) is preserved and strengthened; reports suite 12/12 green. Honest note: found on the
+third full gate run; filed per the testing skill's flake rule rather than retry-until-green.
+
 ## KI-022 — Stale .ruff_cache produced a local false-green; CI lint was red 2026-12-03→12-14 unrecorded (Minor, CLOSED 2026-12-14 — fix + gate hardening shipped)
 
 DISCOVERED during final close-out: the GitHub Actions run for the Phase 8 push failed at the
