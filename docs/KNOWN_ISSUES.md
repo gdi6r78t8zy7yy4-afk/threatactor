@@ -213,11 +213,14 @@ skip_without_dns pattern — environmental premises skip, data-correctness never
 directions proven locally: stack up → 17/17 tests RUN and pass (no silent skipping); no stack →
 both suites skip with reason, exit 0.
 
-HONEST RECORD: third local/CI divergence caught at close-out (after KI-022 stale cache, KI-024
-redis 16-DB, KI-025 .env dependency) — all the same shape: the local gate assumed host state
-(cache, .env, compose stack) that CI does not have. The remote integration tier has never run
-green since P7-03. The two backup suites still run in EVERY local `make ci` (the single source
-of gate truth) but never remotely.
+HONEST RECORD: fourth local/CI divergence caught at close-out (after KI-022 stale cache, KI-024
+redis 16-DB, KI-025 .env dependency — same shape every time: the local gate assumed host state
+(cache, .env, compose stack) that CI does not have; KI-023's flake was a pure test bug, not a
+divergence). The remote integration tier had never run green since P7-03. The two backup suites
+still run in EVERY local `make ci` (the single source of gate truth) but never remotely.
+Verification COMPLETE: run 49365718281 (2026-12-14, tip fcf85b4) — all nine jobs green;
+integration 584 passed + the 2 module-level skips with reasons (601−584 = 17 = the two backup
+suites' test count, exactly as designed).
 
 STRATEGIC RECOMMENDATION (deliberately not implemented here — deserves its own careful cycle):
 align the CI integration job with `make ci`'s environment (bring up the compose test stack
@@ -240,7 +243,10 @@ suite — masked in sequence by the lint failures (12-03→12-14, KI-022), then 
 16-DB bug (KI-024), one defect per run. Same local/CI divergence class as KI-022/KI-024: the
 host .env is a local-only crutch the CI gate cannot see. Verification note: the fix push was
 superseded mid-verification — run 49357610687 proved the .env fix necessary but NOT sufficient
-(same run exposed KI-026's compose-stack premise behind it). Both now fixed.
+(same run exposed KI-026's compose-stack premise behind it). Both now fixed. Verification
+COMPLETE (honest scoping): run 49365718281 green — the CI FileNotFoundError mode is gone; the
+hermetic-keys fix itself is verified LOCALLY (drill suite 5/5 with stack up), since remotely the
+suite now skips at module level (KI-026) before `_run_drill` could read any env.
 
 ## KI-024 — CI integration tier: redis service container lacked --databases 32 (Minor, CLOSED 2026-12-14 — step-run redis fix; remote-green verification pending)
 
@@ -262,9 +268,9 @@ and the last green run (12-02, KI-012's evidence) predates the dashboard module.
 the local/CI divergence is the same failure class as KI-022 (two gate implementations drifting
 apart; only remote verification caught it). Unaffected and deliberately unchanged:
 authz-matrix (test_authz.py uses /15 — valid on 16 DBs) and alembic-fresh (no redis usage).
-Verification: run 49357610687 confirmed the redis fix WORKS (step "start redis with 32
-databases" ✓); the run then surfaced a second latent defect behind it — KI-025 (test suite's
-.env dependency). Remote green still pending against the KI-025 fix push.
+Verification COMPLETE: run 49365718281 (2026-12-14, tip fcf85b4) — the FIRST fully green remote
+run post-Phase 8: redis step passed, integration tier 584 passed + 2 module-level skips (the
+KI-026 guards) in 171.6s, all nine jobs ✓.
 
 ## KI-023 — Flaky byte-equality assertion in the docx export test (Minor, CLOSED 2026-12-14 — fixed per ADR-025)
 
