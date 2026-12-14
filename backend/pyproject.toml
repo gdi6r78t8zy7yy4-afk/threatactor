@@ -83,5 +83,11 @@ markers = [
     "integration: requires live Postgres/Redis (CI service containers or compose test stack)",
 ]
 
+[tool.coverage.run]
+# KI-015 / P8-09: SQLAlchemy asyncio executes DB work inside greenlets; the default
+# 'thread' tracing can misattribute statement coverage for code after awaits in
+# HTTP-driven (ASGI) tests. Greenlet-aware tracing fixes that attribution.
+concurrency = ["greenlet"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]
