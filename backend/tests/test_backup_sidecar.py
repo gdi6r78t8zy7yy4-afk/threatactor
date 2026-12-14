@@ -48,12 +48,21 @@ def _compose_env() -> dict[str, str]:
     return env
 
 
-def _compose_run(*args: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _compose_run(
+    *args: str, env_extra: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     env = _compose_env()
+    # Harness fix (P8-08): compose does NOT forward the client environment into `run`
+    # containers (verified on v5.8.1: the container only saw compose-file defaults, so
+    # RUN_ONCE/PGDATABASE/scratch overrides were silently lost and every sidecar call
+    # looped forever). Pass test knobs explicitly with -e KEY=VALUE — that form overrides
+    # the service `environment:` entries and works on every compose v2+ release.
+    passthrough: list[str] = []
     if env_extra:
-        env.update(env_extra)
+        for key, value in env_extra.items():
+            passthrough.extend(["-e", f"{key}={value}"])
     return subprocess.run(
-        ["docker", "compose", "run", "--rm", "--no-deps", "backups", *args],
+        ["docker", "compose", "run", "--rm", "--no-deps", *passthrough, "backups", *args],
         cwd=REPO_ROOT,
         env=env,
         capture_output=True,
@@ -137,8 +146,12 @@ def test_sidecar_dumps_checksums_and_drills(side_db: str) -> None:
 
     status = _status_file()
     assert status.get("ok") is True, f"status file must report success: {status}"
-    assert isinstance(status.get("ts"), str) and status.get("ts"), f"status file missing ts: {status}"
-    assert isinstance(status.get("detail"), str) and status.get("detail"), f"status file missing detail: {status}"
+    assert isinstance(status.get("ts"), str) and status.get("ts"), (
+        f"status file missing ts: {status}"
+    )
+    assert isinstance(status.get("detail"), str) and status.get("detail"), (
+        f"status file missing detail: {status}"
+    )
 
 
 def test_corrupt_dump_fails_drill(side_db: str) -> None:
