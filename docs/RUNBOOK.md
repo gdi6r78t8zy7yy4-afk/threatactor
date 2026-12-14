@@ -138,33 +138,48 @@ docker compose exec backups ls -l /dumps  # dumps + .sha256 sidecars + last-dril
 ```
 
 The sidecar runs `pg_dump` inside the same pinned postgres image (version match), stages each
-dump to `.partial` then `mv`s atomically, writes a standard `<dump>.sha256` sidecar, and prunes
-by count (`BACKUP_KEEP_COUNT`, default 14 — each sidecar is deleted together with its dump).
+dump to an mktemp-unique file then `mv`s atomically — filenames carry a per-capture random
+suffix, so same-second captures can never overwrite each other (QA-13 F-07) — writes a standard
+`<dump>.sha256` sidecar, and prunes by count (`BACKUP_KEEP_COUNT`, default 14 — each sidecar is
+deleted together with its dump, and orphan sidecars whose dump is gone are reaped, QA-13 F-06).
 
 **Every capture is followed by an automatic restore drill** (`scripts/verify-backup.sh`, same
 container, same pinned client/server versions):
 
 1. **Checksum first** — recompute the dump's sha256 and compare against the sidecar written at
    capture time. A truncated or tampered dump fails here, before any database is touched.
-2. **Restore** — the dump is restored into a scratch database (`VERIFY_SCRATCH_DB`, default
-   `threatactors_verify_scratch`), which is dropped afterwards whatever the outcome.
-3. **Platform proof** — the restored database must contain `alembic_version` **and** a core table
+2. **Identity guard** — the drill may only touch databases it created itself. Right after
+   `CREATE DATABASE`, the scratch gets a marker table (`p808_verify_marker`); before any
+   `DROP`, the target must be absent or marked. A scratch name pointing at a pre-existing
+   database — the source DB, production, anything — is refused loudly (exit 1, never touched,
+   on any code path including the EXIT trap); marked leftovers from a crashed run are reaped
+   (QA-13 F-02/F-09). **`VERIFY_SCRATCH_DB` must name a dedicated scratch database; the drill
+   refuses any database it did not create.**
+3. **Restore** — the dump is restored into the freshly created, marked scratch database, which
+   is dropped afterwards whatever the outcome.
+4. **Platform proof** — the restored database must contain `alembic_version` **and** a core table
    (`threat_actor`) in `information_schema.tables`: a dump of the wrong or an empty database
    restores cleanly, so checksum + restore alone cannot tell. Only a proven-restorable platform
    database counts as verified.
 
 Every iteration writes `/dumps/last-drill-status.json` —
 `{"ok": true|false, "ts": "<UTC ISO-8601>", "detail": "<human summary>"}` — on success **and**
-on failed capture or failed drill. The sidecar loop never exits on failure: a broken capture or
-an unverified dump is *recorded*, not acted on by dying (an unverified dump still beats no dump).
+on failed capture, failed drill, or even a failed status write. Capture failures, drill
+failures and status-write failures (e.g. full or read-only `/dumps`) are all *recorded and
+survivable*: the loop keeps looping and warns loudly when it cannot record (an unverified dump
+still beats no dump). **Honest residual** (QA-13 F-08): the loop can still die on an unexpected
+signal or a container-level failure — `restart: unless-stopped` brings it back, and the
+monitoring hook below alerts on a missing/stale status file, which is how a dead loop is
+noticed. The status `detail` is restricted to printable ASCII so the file always parses as
+JSON regardless of `PGDATABASE` contents (QA-13 F-04).
 
 Env knobs (all optional; defaults wired in `docker-compose.yml`):
 
 | variable | default | meaning |
 |---|---|---|
 | `BACKUP_INTERVAL_SECONDS` | `86400` | sleep between capture iterations |
-| `BACKUP_KEEP_COUNT` | `14` | dumps kept; `.sha256` sidecars are pruned with their dump |
-| `VERIFY_SCRATCH_DB` | `threatactors_verify_scratch` | scratch DB the drill restores into (dropped after) |
+| `BACKUP_KEEP_COUNT` | `14` | dumps kept; `.sha256` sidecars are pruned with their dump. Must be a positive integer — an invalid value (non-numeric or < 1) disables pruning for the run with a loud warning; a misconfigured keep count never deletes dumps (QA-13 F-03). Pruning also never runs on a failed-capture iteration |
+| `VERIFY_SCRATCH_DB` | `threatactors_verify_scratch` | scratch DB the drill restores into (dropped after). **Must name a dedicated scratch database** — the drill marker-checks and refuses any pre-existing database it did not create (QA-13 F-02) |
 | `RUN_ONCE` | unset | `1` = exactly one capture+drill iteration then exit — testing only; never set it on the resident sidecar |
 
 **Monitoring hook** — alert unless the newest drill is `ok` AND fresh (example for host cron or
@@ -201,11 +216,14 @@ exercised both ways the same day: fresh `ok=true` status → `backup drill OK`, 
 
 **Honest residual scope:** dumps still live on a same-host volume — a disk loss takes source and
 dumps together, and off-host copies remain operator duty before this counts as disaster recovery.
-The sidecar drill proves *restorability*; deeper content verification (per-table row counts +
+Do not run two sidecars concurrently against the same `VERIFY_SCRATCH_DB` — their drills would
+disrupt each other's scratch database (fails loudly; scratch-only, never live data). The sidecar
+drill proves *restorability*; deeper content verification (per-table row counts +
 md5 over ordered full-row text) stays available on demand via `scripts/backup-drill.sh`. The full
 sidecar contract is pinned by `backend/tests/test_backup_sidecar.py` (real scripts, real sidecar
-container: success path, corrupt-dump refusal, wrong-database refusal, prune pairing, failure
-marker).
+container: success path, corrupt-dump refusal at the checksum gate, wrong-database refusal,
+scratch identity-guard refusals, prune pairing + orphan reaping, KEEP-count validation,
+capture/drill failure markers, JSON-parseable status file).
 
 ### RPO note — honest current state
 
