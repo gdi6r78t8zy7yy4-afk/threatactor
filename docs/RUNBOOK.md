@@ -252,6 +252,35 @@ above is how you turn that into a page. Operators should still:
 | `integrity mismatch — table\|rows\|checksum diffs` | the diff names the exact tables; treat restore as unverified until clean |
 | `comparison collapsed` | guard fired: compare query returned fewer rows than tables — script bug or catalog anomaly, never a data verdict |
 
+## TLS edge / reverse proxy (P9-02 — ADR-028 decision 1)
+
+Production topology: single host; Caddy is the ONLY public surface (host 80/443);
+api/postgres/redis stay 127.0.0.1-host-bound / compose-internal.
+
+### Start / verify / stop
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait   # or: make prod-up
+    scripts/proxy-smoke.sh     # or: make proxy-smoke — 21 assertions: redirect, TLS+headers, ports, KI-007 keying
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml down   # or: make prod-down — NEVER -v on prod
+
+### Deploy-time inputs (.env on the prod host, 0600)
+- PROXY_SITE_ADDRESS=<domain> — DNS must point here BEFORE first up (Let's Encrypt automation).
+- CORS_ORIGINS=["https://<domain>"] — explicit only (wildcards rejected, ADR-009).
+- TRUSTED_PROXY_HOPS=1 — exactly the hops you own; raising blindly = rate-limit bypass (KI-007).
+- PROXY_HTTP_PORT/PROXY_HTTPS_PORT — override 80/443 only if occupied.
+- Base secrets unchanged from the base stack.
+
+### Ops notes
+- Cert/ACME state in named volumes caddy-data/caddy-config; plain `down` keeps them,
+  `down -v` forces re-issuance (ACME rate limits apply to real domains).
+- HSTS max-age=31536000; includeSubDomains at the edge (no preload — one-way commitment).
+- App security headers pass through Caddy untouched — proxy-smoke asserts survival.
+- api's 127.0.0.1:8000 binding remains for host-local debugging; NOT the public path
+  (public path: proxy → compose network → api:8000).
+- Caddy admin API is container-internal only (localhost:2019 inside the proxy container;
+  healthcheck target, never published). Logs: `docker compose ... logs proxy`.
+- Known trade-off (recorded for hardening): the upstream Caddy image runs as root
+  (no non-root user, /data root-owned); single-purpose and Docker-sandboxed.
+
 ## Connector configuration
 
 Connectors (MISP, MITRE ATT&CK STIX, NVD, CISA KEV/advisories, EPSS) are triggered per-run via
