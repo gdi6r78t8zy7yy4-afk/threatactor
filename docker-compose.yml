@@ -92,9 +92,10 @@ services:
     command: ["arq", "app.workers.settings.WorkerSettings"]
     environment:
       <<: *backend-env
-      # P9-03: the worker runs as cti_worker — DML + schema CREATE (its partition-
-      # maintenance surface; ensure_future_partitions is SECURITY DEFINER owned by
-      # cti_migrate with EXECUTE granted to this role), NO DROP/TRUNCATE/ALTER.
+      # P9-03: the worker runs as cti_worker — the same DML surface as cti_api, NO
+      # schema CREATE (QA-15 F-03-02 removed the legacy grant: partition maintenance
+      # goes through ensure_future_partitions, SECURITY DEFINER owned by cti_migrate
+      # with EXECUTE granted to this role), NO DROP/TRUNCATE/ALTER.
       # KI-003 closure: the worker still receives DATABASE_URL (its jobs open their own
       # engines from settings) — but now under a least-privilege role, not the owner.
       DATABASE_URL: postgresql+asyncpg://cti_worker:${CTI_WORKER_DB_PASSWORD:?set CTI_WORKER_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}

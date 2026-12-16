@@ -1,10 +1,13 @@
 """P9-03 (ADR-028 decision 6, closes the KI-003 wontfix note): least-privilege DB roles.
 
-Creates cti_api (DML only) / cti_worker (DML + schema CREATE for the worker's partition-
-maintenance cron) / cti_migrate (owns alembic DDL), grants the exact surface, transfers
-public relation ownership to cti_migrate, and sets default privileges so future
-migration-created tables stay readable by the service roles. The SQL itself lives in
-app.core.db_roles — the single source of truth shared with scripts/bootstrap_db_roles.py.
+Creates cti_api (DML only) / cti_worker (the same DML surface — its partition
+maintenance runs through the SECURITY DEFINER ensure_future_partitions owned by
+cti_migrate; QA review 15 F-03-02 removed its legacy schema-CREATE grant as
+proven unnecessary) / cti_migrate (owns alembic DDL), grants the exact surface,
+transfers public relation ownership to cti_migrate, and sets default privileges so
+future migration-created tables stay readable by the service roles. The SQL itself
+lives in app.core.db_roles — the single source of truth shared with
+scripts/bootstrap_db_roles.py.
 
 Roles are CLUSTER-level; grants/ownership/default-privileges are PER-DATABASE. That split
 is deliberate: every fresh database (CI service containers, per-module test DBs, a new
@@ -17,10 +20,11 @@ same resolution order tests/db_utils.env_file_value uses). A password is require
 a role this run actually has to create; existing roles are never re-set (rotation is a
 manual ALTER ROLE ... PASSWORD — see .env.example).
 
-Schema-CREATE grants (worker/migrate) need the schema owner or a superuser: when this
-migration runs as superuser (CI, fresh-database tier, owner-side `make migrate` stage 1)
-it grants them; when it runs as cti_migrate (the dev-stack alembic stage) it VERIFIES the
-bootstrap already granted them and refuses loudly otherwise.
+Schema-CREATE grants (migrate role only — F-03-02) need the schema owner or a
+superuser: when this migration runs as superuser (CI, fresh-database tier,
+owner-side `make migrate` stage 1) it grants them (and revokes the worker's
+legacy grant); when it runs as cti_migrate (the dev-stack alembic stage) it
+VERIFIES the bootstrap already granted them and refuses loudly otherwise.
 
 Downgrade (run as the owner/superuser — DROP ROLE refuses role-owned objects, and this
 migration hands ownership to cti_migrate): restore ownership to the running role, revoke
@@ -63,7 +67,9 @@ def upgrade() -> None:
     for stmt in db_roles.grant_statements():
         op.execute(stmt)
 
-    # 3. Schema CREATE (worker partition maintenance + migrate role). Needs the schema
+    # 3. Schema CREATE (migrate role only — QA review 15 F-03-02 removed the worker's
+    #    legacy grant: the partition cron runs through the SECURITY DEFINER function as
+    #    cti_migrate, which holds CREATE itself). Needs the schema
     #    owner/superuser — verify-only when running as cti_migrate post-bootstrap.
     is_superuser = bool(
         bind.execute(
@@ -75,17 +81,19 @@ def upgrade() -> None:
         for stmt in db_roles.schema_grant_statements():
             op.execute(stmt)
     else:
-        for role in (db_roles.ROLE_WORKER, db_roles.ROLE_MIGRATE):
-            has_create = bind.execute(
-                sa.text("SELECT has_schema_privilege(:role, 'public', 'CREATE')"),
-                {"role": role},
-            ).scalar_one()
-            if not has_create:
-                raise RuntimeError(
-                    f"P9-03: {role} lacks CREATE on schema public and this migration is not "
-                    "running as superuser/schema-owner — run the owner-side bootstrap first "
-                    "(backend/scripts/bootstrap_db_roles.py, normally via `make migrate`)."
-                )
+        # Only cti_migrate must hold CREATE — the worker deliberately does NOT (F-03-02:
+        # its partition maintenance goes through the DEFINER function, not schema DDL).
+        has_create = bind.execute(
+            sa.text("SELECT has_schema_privilege(:role, 'public', 'CREATE')"),
+            {"role": db_roles.ROLE_MIGRATE},
+        ).scalar_one()
+        if not has_create:
+            raise RuntimeError(
+                f"P9-03: {db_roles.ROLE_MIGRATE} lacks CREATE on schema public and this "
+                "migration is not running as superuser/schema-owner — run the owner-side "
+                "bootstrap first (backend/scripts/bootstrap_db_roles.py, normally via "
+                "`make migrate`)."
+            )
 
     # 3b. The worker's partition-maintenance function: CREATE TABLE ... PARTITION OF
     #     needs the PARENT's owner, so the function becomes SECURITY DEFINER owned by

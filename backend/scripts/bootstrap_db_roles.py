@@ -126,7 +126,7 @@ async def bootstrap() -> None:
             print(f"  role {role}: created")
         print(
             "  grants: DML surface applied; schema CREATE -> "
-            f"{db_roles.ROLE_WORKER}, {db_roles.ROLE_MIGRATE}"
+            f"{db_roles.ROLE_MIGRATE} only (worker's legacy grant revoked — QA-15 F-03-02)"
         )
         print(
             "  partition function: "
