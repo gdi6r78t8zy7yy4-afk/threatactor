@@ -107,11 +107,19 @@ def test_ownership_transfer_moves_public_relations_to_cti_migrate() -> None:
     # Iterates the catalog (tables, partitions, sequences) and skips what is already owned.
     assert "pg_class" in sql and "pg_namespace" in sql
     assert db_roles.ROLE_MIGRATE in sql  # the already-owned skip check
-    # Linked (OWNED BY / identity) sequences must be excluded — PG refuses to change
-    # their owner directly; they follow their table automatically (dev-stack discovery:
-    # audit_log_id_seq aborted the whole DO block).
+    # Linked sequences must be excluded — PG refuses to change their owner directly;
+    # they follow their table automatically. BOTH deptypes matter (QA review 15
+    # F-03-01): identity/OWNED-BY sequences are deptype 'i' (internal — the dev-stack
+    # audit_log_id_seq discovery) and SERIAL-column sequences are deptype 'a' (auto).
+    # Filtering only 'i' let serial sequences through → the DO block aborted with
+    # FeatureNotSupportedError ("cannot change owner of sequence ... linked to table")
+    # mid-bootstrap, leaving partial state.
     assert "pg_depend" in sql and "'i'" in sql
-    assert "pg_depend" in db_roles.ownership_restore_sql()
+    assert "deptype in ('i', 'a')" in sql.lower()
+    # The restore (downgrade) path shares the SAME exclusion — one source of truth.
+    restore = db_roles.ownership_restore_sql()
+    assert "pg_depend" in restore
+    assert "deptype in ('i', 'a')" in restore.lower()
 
 
 def test_ownership_restore_targets_current_user_for_downgrade() -> None:

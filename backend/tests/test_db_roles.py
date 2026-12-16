@@ -25,6 +25,12 @@ import asyncpg
 import pytest
 from db_utils import env_file_value, fresh_database, pg_params, run_alembic
 
+# The serial-pin test below exercises the PRODUCTION transfer/restore SQL (the exact
+# statements migration 0025 and scripts/bootstrap_db_roles.py emit) — hence importing
+# the builder here; the unit tier pins its shape, this tier pins its behaviour against
+# real Postgres.
+from app.core import db_roles
+
 pytestmark = pytest.mark.integration
 
 DB = "threatactors_p903_roles"
@@ -292,6 +298,76 @@ async def test_grant_surface_matches_contract_in_catalog(roles_db: str) -> None:
             ) is (role != ROLE_API), f"schema CREATE mismatch for {role}"
     finally:
         await conn.close()
+
+
+# --- F-03-01 pin: serial-column sequences must not abort transfer/restore ----------------
+
+
+async def test_serial_column_table_survives_ownership_transfer_and_restore(
+    roles_db: str,
+) -> None:
+    """QA review 15 F-03-01: a SERIAL column's sequence is a pg_depend deptype 'a'
+    (auto) dependency — the ownership exclusion must skip it exactly like identity
+    sequences ('i'). Pre-fix the transfer DO block aborted mid-run with
+    FeatureNotSupportedError ("cannot change owner of sequence ... linked to table"),
+    exit 1 + partial state, deterministically on every re-run. Post-fix the sequence
+    is SKIPPED (linked sequences follow their table) and no partial state remains.
+    Exercises the transfer AND the restore (downgrade) counterpart — both consume the
+    same _linked_sequence_exclusion helper."""
+    conn = await _connect_owner(roles_db)
+    try:
+        await conn.execute("DROP TABLE IF EXISTS p903_serial_pin")
+        await conn.execute(
+            "CREATE TABLE p903_serial_pin (id serial PRIMARY KEY, name text)"
+        )
+        seq = "p903_serial_pin_id_seq"
+        linked_before = await conn.fetchval(
+            "SELECT count(*) FROM pg_depend d "
+            "JOIN pg_class c ON c.oid = d.objid "
+            "WHERE c.relname = $1 AND d.deptype = 'a'",
+            seq,
+        )
+        assert linked_before == 1, "serial sequence is not an 'a' dependency — probe stale"
+        # Pre-fix this raises asyncpg.PostgresError (feature_not_supported 0A000):
+        # the sequence slips the 'i'-only filter and PG refuses to re-own it.
+        await conn.execute(db_roles.ownership_transfer_sql())
+        table_owner_after_transfer = await conn.fetchval(
+            "SELECT pg_get_userbyid(c.relowner) FROM pg_class c "
+            "WHERE c.relname = 'p903_serial_pin'"
+        )
+        seq_owner_after_transfer = await conn.fetchval(
+            "SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.relname = $1", seq
+        )
+        seq_link_after_transfer = await conn.fetchval(
+            "SELECT count(*) FROM pg_depend d "
+            "JOIN pg_class c ON c.oid = d.objid "
+            "WHERE c.relname = $1 AND d.deptype = 'a'",
+            seq,
+        )
+        # Downgrade counterpart — the same exclusion feeds ownership_restore_sql.
+        await conn.execute(db_roles.ownership_restore_sql())
+        table_owner_after_restore = await conn.fetchval(
+            "SELECT pg_get_userbyid(c.relowner) FROM pg_class c "
+            "WHERE c.relname = 'p903_serial_pin'"
+        )
+        seq_owner_after_restore = await conn.fetchval(
+            "SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.relname = $1", seq
+        )
+        await conn.execute("DROP TABLE p903_serial_pin")
+    finally:
+        await conn.close()
+
+    owner_role = env_file_value("POSTGRES_USER")
+    # Transfer completed (no abort): table moved to cti_migrate, the serial's sequence
+    # was SKIPPED and FOLLOWS its table (owner follows automatically — verified
+    # empirically by QA review 15 on postgres:16).
+    assert table_owner_after_transfer == ROLE_MIGRATE, table_owner_after_transfer
+    assert seq_owner_after_transfer == ROLE_MIGRATE, seq_owner_after_transfer
+    # The sequence is STILL linked to its table (deptype 'a' intact) — excluded, not moved.
+    assert seq_link_after_transfer == 1, seq_link_after_transfer
+    # Restore completed: everything handed back to the running (owner) role.
+    assert table_owner_after_restore == owner_role, table_owner_after_restore
+    assert seq_owner_after_restore == owner_role, seq_owner_after_restore
 
 
 # --- migration contract (P1-03 convention) applied to 0025 ------------------------------
