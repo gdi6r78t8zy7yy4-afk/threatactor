@@ -60,8 +60,9 @@ Least-privilege roles (migration 0025 + `backend/scripts/bootstrap_db_roles.py`,
 `make migrate` stage 1 — idempotent, safe to re-run):
 
 - `cti_api` — DML only on app tables/sequences; **no DDL/TRUNCATE/DROP** (api container).
-- `cti_worker` — DML + schema CREATE (its operational DDL surface); **no DROP** (worker
-  container). The partition-maintenance cron's `ensure_future_partitions` is **SECURITY
+- `cti_worker` — the same DML surface as cti_api; **no schema CREATE, no DROP/TRUNCATE/ALTER**
+  (worker container; QA-15 F-03-02 revoked the legacy schema-CREATE grant as empirically
+  unnecessary — partition maintenance runs entirely through the DEFINER function below). The partition-maintenance cron's `ensure_future_partitions` is **SECURITY
   DEFINER owned by cti_migrate** (0025 repair — `CREATE TABLE ... PARTITION OF` requires the
   parent's owner; the worker's cron would fail the moment a partition is actually missing),
   EXECUTE granted to worker+migrate only.

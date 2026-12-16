@@ -205,6 +205,21 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
+## KI-027 — Bootstrap against a shared cluster leaves cluster-wide deps that block DROP ROLE (Minor, Open 2026-12-16 — documented operational caveat; cleanup recipe recorded)
+
+Found during P9-03 remediation verification: running `bootstrap_db_roles.py` against a SHARED
+cluster's main DB (the test stack's `threatactors_test`) leaves (a) four `pg_default_acl`
+entries and (b) cti_migrate's schema-CREATE privilege behind — these create cluster-wide
+`pg_shdepend` dependencies that block `DROP ROLE` and broke `make alembic-fresh` until they
+were revoked (restored as found; shdepend role-deps verified 0 afterwards). The sanctioned
+downgrade path self-cleans (`revoke_statements`) — which is why the round-trip tests never hit
+this — but any future bootstrap-against-a-shared-cluster operation will re-pollute. Impact is
+bounded: operational workflows that run bootstrap against non-ephemeral DBs; the standard paths
+(`make migrate` on the dev DB; per-fresh-DB migrations in the test tier) are unaffected.
+Cleanup recipe when needed: revoke the role's default-acl entries + schema privileges on the
+affected DB. Same "fail loudly by design" family as the cross-DB DROP ROLE note in migration
+0025's docstring.
+
 ## KI-026 — Backup suites require a live compose stack — impossible under GH Actions service containers (Minor, CLOSED 2026-12-14 — skip-with-reason; strategic alignment recommended)
 
 Found by run 49357610687 (2026-12-14): after the KI-024 redis fix, the integration tier still
