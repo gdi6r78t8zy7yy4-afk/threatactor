@@ -471,3 +471,34 @@ def test_orphan_sidecar_is_reaped(side_db: str) -> None:
     assert left.returncode != 0, (
         f"orphan .sha256 survived prune — checksum sweeps would trip over it: {left.stdout}"
     )
+
+
+# --- P9-04 / KI-021: leading-zero keep counts must be rejected, not octal-misparsed -----
+
+
+@pytest.mark.parametrize("keep", ["08", "014", "0078"])
+def test_leading_zero_keep_count_rejected_not_octal_misparsed(side_db: str, keep: str) -> None:
+    """KI-021 (QA review 13 F-10): BACKUP_KEEP_COUNT values with a LEADING ZERO must be
+    rejected up front like any other malformed keep count — loud warning, pruning disabled
+    for the run, fresh dump kept. Pre-fix the F-03 case only checked "contains a nonzero
+    digit", so '08' was accepted and then ``$((08 + 1))`` hit a busybox-ash OCTAL arithmetic
+    error (8/9 are not octal digits) that aborted the prune subshell silently; '014' was
+    worse — it parsed as octal 12 and over-pruned. The fix rejects any value starting with
+    '0' (pattern ^[1-9][0-9]*$), so no leading-zero value ever reaches arithmetic. This test
+    is RED against the pre-fix script (no warning emitted) and green after the fix."""
+    proc = _compose_run(
+        "sh", "/ops/scheduled-backup.sh",
+        env_extra={
+            "PGDATABASE": side_db, "RUN_ONCE": "1",
+            "BACKUP_KEEP_COUNT": keep, "VERIFY_SCRATCH_DB": "p808_scratch_a",
+        },
+    )
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, f"sidecar must survive a leading-zero keep count:\n{out}"
+    assert "WARNING" in out, (
+        f"leading-zero BACKUP_KEEP_COUNT='{keep}' must warn + disable pruning (KI-021):\n{out}"
+    )
+    dumps = _compose_run("sh", "-c", "ls -1 /dumps/*.dump 2>/dev/null")
+    assert dumps.returncode == 0 and dumps.stdout.strip(), (
+        f"fresh dump was deleted by leading-zero BACKUP_KEEP_COUNT='{keep}'"
+    )
