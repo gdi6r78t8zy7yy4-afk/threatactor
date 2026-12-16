@@ -25,9 +25,8 @@ from typing import Any
 import asyncpg
 import pytest
 from asgi_lifespan import LifespanManager
-from httpx import ASGITransport, AsyncClient
-
 from db_utils import BACKEND_ROOT, dsn, env_file_value, fresh_database, pg_params
+from httpx import ASGITransport, AsyncClient
 
 TEST_DB = "threatactors_create_user_test"
 REDIS_DB = 21  # per-module index (in use: 10-15, 17-20); 32 dbs per the test overlay
@@ -67,8 +66,12 @@ def _run_cli(args: list[str], env: dict[str, str]) -> subprocess.CompletedProces
     )
 
 
-def _create(email: str, role: str, clearance: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    return _run_cli(["create-user", "--email", email, "--role", role, "--clearance", clearance], env)
+def _create(
+    email: str, role: str, clearance: str, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    return _run_cli(
+        ["create-user", "--email", email, "--role", role, "--clearance", clearance], env
+    )
 
 
 async def _sql(*stmts: str) -> list[asyncpg.Record]:  # type: ignore[type-arg]
@@ -127,7 +130,9 @@ class TestValidationMatrix:
         with pytest.raises(cli.CliUsageError):
             cli.validate_provision_inputs("u@example.com", "admin", "CLEAR", password)
 
-    def test_missing_password_source_refused_without_tty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_missing_password_source_refused_without_tty(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """No env var AND no interactive terminal → clear error, never a hang or a guess."""
         from app import cli
 

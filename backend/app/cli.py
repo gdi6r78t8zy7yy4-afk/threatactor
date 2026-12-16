@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 VALID_ROLES: tuple[str, ...] = ("admin", "analyst", "reader")
 
 #: Scripted-use password source. Never a CLI argument (process-listing leak).
-PASSWORD_ENV_VAR = "CTI_CREATE_USER_PASSWORD"
+PASSWORD_ENV_VAR = "CTI_CREATE_USER_PASSWORD"  # nosec B105 — env-var NAME, not a credential
 
 # Mirrors LoginRequest (min_length=8, max_length=256): a shorter password could never log in.
 MIN_PASSWORD_LEN = 8
