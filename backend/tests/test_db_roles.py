@@ -1,0 +1,270 @@
+"""P9-03 (ADR-028 decision 6, closes KI-003): least-privilege DB roles — SQL-level proof.
+
+Integration tier against real Postgres. The module database is migrated to head as the
+OWNER role (superuser), which runs migration 0025: it creates cti_api / cti_worker /
+cti_migrate (LOGIN, never superuser/createdb/createrole/replication), grants the exact
+DML surface, transfers relation ownership to cti_migrate, and sets default privileges so
+future migration-created tables stay readable by the service roles.
+
+The acceptance proof is PostgreSQL itself: connecting AS each role, the denied
+operations must fail with SQLSTATE 42501 (insufficient_privilege) — not connection
+errors, not app-layer checks. The owner/superuser connections here (db_utils) stay
+superuser by design: the integration tier's fixture plumbing is not the enforcement
+surface (TEST_STRATEGY); this file is.
+
+Role names and password env-var names are hardcoded on purpose — they are the contract
+under test, pinned independently of app.core.db_roles.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import asyncpg
+import pytest
+from db_utils import env_file_value, fresh_database, pg_params
+
+pytestmark = pytest.mark.integration
+
+DB = "threatactors_p903_roles"
+
+ROLE_API = "cti_api"
+ROLE_WORKER = "cti_worker"
+ROLE_MIGRATE = "cti_migrate"
+ALL_ROLES = (ROLE_API, ROLE_WORKER, ROLE_MIGRATE)
+PASSWORD_ENV_VAR = {
+    ROLE_API: "CTI_API_DB_PASSWORD",
+    ROLE_WORKER: "CTI_WORKER_DB_PASSWORD",
+    ROLE_MIGRATE: "CTI_MIGRATE_DB_PASSWORD",
+}
+
+PRIVILEGE_DENIED = "42501"  # insufficient_privilege
+
+
+@pytest.fixture(scope="module")
+def roles_db() -> Iterator[str]:
+    """Fresh DB migrated to head as the owner role — migration 0025 bootstraps the roles."""
+    yield from fresh_database(DB)
+
+
+async def _connect_as(role: str, db: str) -> asyncpg.Connection:
+    return await asyncpg.connect(
+        user=role,
+        password=env_file_value(PASSWORD_ENV_VAR[role]),
+        host="127.0.0.1",
+        port=int(env_file_value("POSTGRES_PORT")),
+        database=db,
+    )
+
+
+async def _connect_owner(db: str) -> asyncpg.Connection:
+    return await asyncpg.connect(**pg_params(db))  # type: ignore[arg-type]
+
+
+async def _denied(coro) -> str:  # type: ignore[no-untyped-def]
+    """Await a role operation expected to be refused; return the SQLSTATE."""
+    with pytest.raises(asyncpg.PostgresError) as exc_info:
+        await coro
+    err = exc_info.value
+    assert err.sqlstate == PRIVILEGE_DENIED, (
+        f"expected {PRIVILEGE_DENIED} (insufficient_privilege), got {err.sqlstate}: {err}"
+    )
+    return err.sqlstate
+
+
+# --- role existence + attributes ------------------------------------------------------
+
+
+async def test_three_roles_exist_as_least_privilege_logins(roles_db: str) -> None:
+    conn = await _connect_owner("postgres")
+    try:
+        rows = await conn.fetch(
+            "SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication "
+            "FROM pg_roles WHERE rolname = ANY($1::text[])",
+            list(ALL_ROLES),
+        )
+    finally:
+        await conn.close()
+    assert {r["rolname"] for r in rows} == set(ALL_ROLES)
+    for r in rows:
+        # Drills/CREATEDB trade-off (ADR-028 decision 6): NO service role may create
+        # databases — drills run under the owner role in a maintenance context.
+        assert r["rolcanlogin"] is True
+        assert r["rolsuper"] is False
+        assert r["rolcreatedb"] is False
+        assert r["rolcreaterole"] is False
+        assert r["rolreplication"] is False
+
+
+# --- cti_api: full DML surface, zero DDL/TRUNCATE --------------------------------------
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _probe_table(roles_db: str) -> Iterator[None]:
+    """One probe table owned by the owner role for the whole module."""
+    import asyncio
+
+    async def setup() -> None:
+        conn = await _connect_owner(roles_db)
+        try:
+            await conn.execute("CREATE TABLE p903_probe (id integer PRIMARY KEY, note text)")
+        finally:
+            await conn.close()
+
+    asyncio.run(setup())
+    yield
+
+
+async def test_cti_api_full_dml_surface(roles_db: str) -> None:
+    conn = await _connect_as(ROLE_API, roles_db)
+    try:
+        await conn.execute("INSERT INTO p903_probe (id, note) VALUES (1, 'inserted')")
+        row = await conn.fetchrow("SELECT note FROM p903_probe WHERE id = 1")
+        assert row["note"] == "inserted"
+        await conn.execute("UPDATE p903_probe SET note = 'updated' WHERE id = 1")
+        row = await conn.fetchrow("SELECT note FROM p903_probe WHERE id = 1")
+        assert row["note"] == "updated"
+        await conn.execute("DELETE FROM p903_probe WHERE id = 1")
+        assert await conn.fetchrow("SELECT count(*) AS n FROM p903_probe")["n"] == 0
+    finally:
+        await conn.close()
+
+
+async def test_cti_api_ddl_and_truncate_denied(roles_db: str) -> None:
+    conn = await _connect_as(ROLE_API, roles_db)
+    try:
+        await _denied(conn.execute("CREATE TABLE p903_api_ddl (x integer)"))
+        await _denied(conn.execute("DROP TABLE p903_probe"))
+        await _denied(conn.execute("TRUNCATE p903_probe"))
+        await _denied(conn.execute("ALTER TABLE p903_probe ADD COLUMN y integer"))
+        await _denied(conn.execute("CREATE SCHEMA p903_api_schema"))
+        # Nothing above may have partially landed.
+        rows = await conn.fetch(
+            "SELECT 1 FROM information_schema.tables WHERE table_name = 'p903_api_ddl'"
+        )
+        assert not rows
+    finally:
+        await conn.close()
+
+
+async def test_cti_api_cannot_create_partitions(roles_db: str) -> None:
+    """ensure_future_partitions is SECURITY INVOKER — the api role has no CREATE on the
+    schema, so partition creation must be refused (240 months reaches well past anything
+    the worker test creates, so this holds regardless of test order)."""
+    conn = await _connect_as(ROLE_API, roles_db)
+    try:
+        await _denied(conn.execute("SELECT ensure_future_partitions(240)"))
+    finally:
+        await conn.close()
+
+
+# --- cti_worker: DML + partition maintenance, NO DROP/TRUNCATE/ALTER --------------------
+
+
+async def test_cti_worker_full_dml_surface(roles_db: str) -> None:
+    conn = await _connect_as(ROLE_WORKER, roles_db)
+    try:
+        await conn.execute("INSERT INTO p903_probe (id, note) VALUES (2, 'worker')")
+        assert await conn.fetchrow("SELECT note FROM p903_probe WHERE id = 2")["note"] == "worker"
+        await conn.execute("UPDATE p903_probe SET note = 'w2' WHERE id = 2")
+        await conn.execute("DELETE FROM p903_probe WHERE id = 2")
+    finally:
+        await conn.close()
+
+
+async def test_cti_worker_cannot_drop_truncate_or_alter(roles_db: str) -> None:
+    conn = await _connect_as(ROLE_WORKER, roles_db)
+    try:
+        await conn.execute("INSERT INTO p903_probe (id, note) VALUES (3, 'x')")
+        await _denied(conn.execute("DROP TABLE p903_probe"))
+        await _denied(conn.execute("TRUNCATE p903_probe"))
+        await _denied(conn.execute("ALTER TABLE p903_probe ADD COLUMN z integer"))
+        # The worker's ONE extra surface: CREATE on schema public (partition maintenance).
+        await conn.execute("CREATE TABLE p903_worker_probe (x integer)")
+        await conn.execute("DROP TABLE p903_worker_probe")  # it owns what it just created
+    finally:
+        await conn.close()
+
+
+async def test_worker_partition_maintenance_works_under_restricted_role(roles_db: str) -> None:
+    """The daily arq cron (maintain_partitions) must keep working as cti_worker —
+    ensure_future_partitions is SECURITY INVOKER, so the role needs schema CREATE."""
+    conn = await _connect_as(ROLE_WORKER, roles_db)
+    try:
+        await conn.execute("SELECT ensure_future_partitions(60)")
+        rows = await conn.fetch(
+            "SELECT relname FROM pg_class WHERE relname ~ '^audit_log_\\d{4}_\\d{2}$'"
+        )
+        names = {r["relname"] for r in rows}
+        # 60 months ahead must reach past the fixed 2027-12 window.
+        assert any(n > "audit_log_2028" for n in names), f"no post-window partitions: {names}"
+    finally:
+        await conn.close()
+
+
+# --- cti_migrate: owns alembic DDL -------------------------------------------------------
+
+
+async def test_cti_migrate_owns_platform_tables_and_ddl(roles_db: str) -> None:
+    conn = await _connect_owner(roles_db)
+    try:
+        owner = await conn.fetchval(
+            "SELECT t.tableowner FROM pg_tables t "
+            "JOIN pg_namespace n ON n.oid = t.schemaname::regnamespace "
+            "WHERE t.tablename = 'threat_actor'"
+        )
+    finally:
+        await conn.close()
+    assert owner == ROLE_MIGRATE, f"threat_actor owned by {owner!r}, expected {ROLE_MIGRATE!r}"
+
+    conn = await _connect_as(ROLE_MIGRATE, roles_db)
+    try:
+        await conn.execute("CREATE TABLE p903_mig (x integer)")
+        await conn.execute("ALTER TABLE p903_mig ADD COLUMN y integer")
+        await conn.execute("CREATE INDEX p903_mig_idx ON p903_mig (x)")
+        # Owner-level power on a real platform table (module DB is throwaway).
+        await conn.execute("TRUNCATE threat_actor")
+        await conn.execute("DROP TABLE p903_mig")
+    finally:
+        await conn.close()
+
+
+async def test_future_migration_tables_stay_readable_by_api(roles_db: str) -> None:
+    """Default privileges: a table created by a FUTURE migration running as cti_migrate
+    must be readable by cti_api without hand-grants — otherwise the next schema change
+    silently breaks the app (the P1→P4 silent-breakage class of failure)."""
+    conn = await _connect_as(ROLE_MIGRATE, roles_db)
+    try:
+        await conn.execute("CREATE TABLE p903_future (x integer)")
+        await conn.execute("INSERT INTO p903_future VALUES (1)")
+    finally:
+        await conn.close()
+    conn = await _connect_as(ROLE_API, roles_db)
+    try:
+        row = await conn.fetchrow("SELECT count(*) AS n FROM p903_future")
+        assert row["n"] == 1
+    finally:
+        await conn.close()
+
+
+# --- catalog-level grant audit ------------------------------------------------------------
+
+
+async def test_grant_surface_matches_contract_in_catalog(roles_db: str) -> None:
+    conn = await _connect_owner(roles_db)
+    try:
+        for op in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            ok = await conn.fetchval(
+                "SELECT has_table_privilege('cti_api', 'p903_probe', $1)", op
+            )
+            assert ok is True, f"cti_api missing {op} on p903_probe"
+        refused = await conn.fetchval(
+            "SELECT has_table_privilege('cti_api', 'p903_probe', 'TRUNCATE')"
+        )
+        assert refused is False, "cti_api must NOT hold TRUNCATE"
+        for role in ALL_ROLES:
+            assert await conn.fetchval(
+                "SELECT has_schema_privilege($1, 'public', 'CREATE')", role
+            ) is (role != ROLE_API), f"schema CREATE mismatch for {role}"
+    finally:
+        await conn.close()
