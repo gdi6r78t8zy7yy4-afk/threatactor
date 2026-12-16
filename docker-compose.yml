@@ -6,7 +6,9 @@ name: threatactors
 x-backend-env: &backend-env
   ENVIRONMENT: ${ENVIRONMENT:-local}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
-  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+  # DATABASE_URL is deliberately NOT in this anchor (P9-03 / ADR-028 decision 6): api and
+  # worker connect as DIFFERENT least-privilege roles (cti_api / cti_worker), each defined
+  # on its own service below. The anchor stays for the truly shared variables.
   REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
 
@@ -57,7 +59,11 @@ services:
       context: ./backend
     image: threatactors-backend:${CTI_IMAGE_TAG:-dev}
     restart: unless-stopped
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # P9-03: the API runs as cti_api — DML only, no DDL/TRUNCATE/DROP (ADR-028 decision 6).
+      # Migrations never run here: `make migrate` uses the cti_migrate one-shot service below.
+      DATABASE_URL: postgresql+asyncpg://cti_api:${CTI_API_DB_PASSWORD:?set CTI_API_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
@@ -84,7 +90,13 @@ services:
     image: threatactors-backend:${CTI_IMAGE_TAG:-dev}
     restart: unless-stopped
     command: ["arq", "app.workers.settings.WorkerSettings"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # P9-03: the worker runs as cti_worker — DML + schema CREATE (its daily partition-
+      # maintenance cron calls the SECURITY INVOKER ensure_future_partitions), NO DROP.
+      # KI-003 closure: the worker still receives DATABASE_URL (its jobs open their own
+      # engines from settings) — but now under a least-privilege role, not the owner.
+      DATABASE_URL: postgresql+asyncpg://cti_worker:${CTI_WORKER_DB_PASSWORD:?set CTI_WORKER_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
     depends_on:
       redis:
         condition: service_healthy
@@ -102,6 +114,24 @@ services:
       timeout: 5s
       retries: 6
       start_period: 10s
+
+  # P9-03: one-shot migration runner — `make migrate` / `docker compose run --rm migrate`.
+  # Runs alembic as cti_migrate (owns alembic DDL — ADR-028 decision 6); the api container
+  # itself never holds DDL rights. Profile-gated so plain `docker compose up` never starts
+  # it. Stage 1 of `make migrate` bootstraps the roles/grants/ownership as the owner first
+  # (backend/scripts/bootstrap_db_roles.py) — this service needs cti_migrate to already
+  # exist, which the owner-side bootstrap guarantees.
+  migrate:
+    profiles: ["migrate"]
+    build:
+      context: ./backend
+    image: threatactors-backend:${CTI_IMAGE_TAG:-dev}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://cti_migrate:${CTI_MIGRATE_DB_PASSWORD:?set CTI_MIGRATE_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
 
   # KI-020 / P8-08: automated dump capture + per-capture restore drill — opt-in via
   # `docker compose --profile backups up -d`. Same pinned postgres image as the server

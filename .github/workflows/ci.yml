@@ -23,6 +23,14 @@ env:
   JWT_SECRET: "0000000000000000000000000000000000000000000000000000000000000000"
   DATABASE_URL: postgresql+asyncpg://cici:ci-synthetic-pw-not-a-secret@127.0.0.1:5432/ci_app
   REDIS_URL: redis://127.0.0.1:6379/0
+  # P9-03 least-privilege DB roles (ADR-028 decision 6): migration 0025 creates
+  # cti_api/cti_worker/cti_migrate when alembic runs as the owner on a fresh cluster
+  # (alembic-fresh, integration, authz-matrix jobs) and the role permission tests
+  # connect with these same values — synthetic by design, CI-only, never reused,
+  # same precedent as the credentials above.
+  CTI_API_DB_PASSWORD: "ci-synthetic-role-pw-not-a-secret"
+  CTI_WORKER_DB_PASSWORD: "ci-synthetic-role-pw-not-a-secret"
+  CTI_MIGRATE_DB_PASSWORD: "ci-synthetic-role-pw-not-a-secret"
 
 jobs:
   lint:

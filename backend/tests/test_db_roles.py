@@ -18,11 +18,12 @@ under test, pinned independently of app.core.db_roles.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 
 import asyncpg
 import pytest
-from db_utils import env_file_value, fresh_database, pg_params
+from db_utils import env_file_value, fresh_database, pg_params, run_alembic
 
 pytestmark = pytest.mark.integration
 
@@ -102,7 +103,6 @@ async def test_three_roles_exist_as_least_privilege_logins(roles_db: str) -> Non
 @pytest.fixture(scope="module", autouse=True)
 def _probe_table(roles_db: str) -> Iterator[None]:
     """One probe table owned by the owner role for the whole module."""
-    import asyncio
 
     async def setup() -> None:
         conn = await _connect_owner(roles_db)
@@ -125,7 +125,8 @@ async def test_cti_api_full_dml_surface(roles_db: str) -> None:
         row = await conn.fetchrow("SELECT note FROM p903_probe WHERE id = 1")
         assert row["note"] == "updated"
         await conn.execute("DELETE FROM p903_probe WHERE id = 1")
-        assert await conn.fetchrow("SELECT count(*) AS n FROM p903_probe")["n"] == 0
+        row = await conn.fetchrow("SELECT count(*) AS n FROM p903_probe")
+        assert row["n"] == 0
     finally:
         await conn.close()
 
@@ -148,9 +149,10 @@ async def test_cti_api_ddl_and_truncate_denied(roles_db: str) -> None:
 
 
 async def test_cti_api_cannot_create_partitions(roles_db: str) -> None:
-    """ensure_future_partitions is SECURITY INVOKER — the api role has no CREATE on the
-    schema, so partition creation must be refused (240 months reaches well past anything
-    the worker test creates, so this holds regardless of test order)."""
+    """ensure_future_partitions is SECURITY DEFINER owned by cti_migrate with EXECUTE
+    narrowed to worker/migrate — the api role is refused at the FUNCTION gate (42501).
+    240 months reaches well past anything the worker test creates, so this holds
+    regardless of test order."""
     conn = await _connect_as(ROLE_API, roles_db)
     try:
         await _denied(conn.execute("SELECT ensure_future_partitions(240)"))
@@ -165,7 +167,8 @@ async def test_cti_worker_full_dml_surface(roles_db: str) -> None:
     conn = await _connect_as(ROLE_WORKER, roles_db)
     try:
         await conn.execute("INSERT INTO p903_probe (id, note) VALUES (2, 'worker')")
-        assert await conn.fetchrow("SELECT note FROM p903_probe WHERE id = 2")["note"] == "worker"
+        row = await conn.fetchrow("SELECT note FROM p903_probe WHERE id = 2")
+        assert row["note"] == "worker"
         await conn.execute("UPDATE p903_probe SET note = 'w2' WHERE id = 2")
         await conn.execute("DELETE FROM p903_probe WHERE id = 2")
     finally:
@@ -187,8 +190,11 @@ async def test_cti_worker_cannot_drop_truncate_or_alter(roles_db: str) -> None:
 
 
 async def test_worker_partition_maintenance_works_under_restricted_role(roles_db: str) -> None:
-    """The daily arq cron (maintain_partitions) must keep working as cti_worker —
-    ensure_future_partitions is SECURITY INVOKER, so the role needs schema CREATE."""
+    """The daily arq cron (maintain_partitions) must keep working as cti_worker.
+    CREATE TABLE ... PARTITION OF requires the PARENT's owner, so 0025 makes
+    ensure_future_partitions SECURITY DEFINER owned by cti_migrate (which owns
+    audit_log/collection_run) with EXECUTE granted to the worker — the cron's real
+    code path, proven under the restricted role."""
     conn = await _connect_as(ROLE_WORKER, roles_db)
     try:
         await conn.execute("SELECT ensure_future_partitions(60)")
@@ -213,17 +219,35 @@ async def test_cti_migrate_owns_platform_tables_and_ddl(roles_db: str) -> None:
             "JOIN pg_namespace n ON n.oid = t.schemaname::regnamespace "
             "WHERE t.tablename = 'threat_actor'"
         )
+        # Enums ride along: ALTER TYPE ... ADD VALUE is an established migration
+        # pattern here (0024), so cti_migrate must own them for future migrations.
+        enum_owner = await conn.fetchval(
+            "SELECT pg_get_userbyid(t.typowner) FROM pg_type t "
+            "JOIN pg_namespace n ON n.oid = t.typnamespace "
+            "WHERE n.nspname = 'public' AND t.typname = 'run_status'"
+        )
+        # App functions too (the users.updated_at trigger function — a future
+        # migration replacing one needs ownership). Extension members excluded.
+        func_owner = await conn.fetchval(
+            "SELECT pg_get_userbyid(p.proowner) FROM pg_proc p "
+            "JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE n.nspname = 'public' AND p.proname = 'set_row_updated_at'"
+        )
     finally:
         await conn.close()
     assert owner == ROLE_MIGRATE, f"threat_actor owned by {owner!r}, expected {ROLE_MIGRATE!r}"
+    assert enum_owner == ROLE_MIGRATE, f"run_status owned by {enum_owner!r}"
+    assert func_owner == ROLE_MIGRATE, f"set_row_updated_at owned by {func_owner!r}"
 
     conn = await _connect_as(ROLE_MIGRATE, roles_db)
     try:
         await conn.execute("CREATE TABLE p903_mig (x integer)")
         await conn.execute("ALTER TABLE p903_mig ADD COLUMN y integer")
         await conn.execute("CREATE INDEX p903_mig_idx ON p903_mig (x)")
-        # Owner-level power on a real platform table (module DB is throwaway).
-        await conn.execute("TRUNCATE threat_actor")
+        # Owner-level power on a real platform table (module DB is throwaway). CASCADE:
+        # threat_actor is FK-referenced (actor_alias etc.) — TRUNCATE alone is refused
+        # for ANY role; the ownership proof is that cti_migrate may run it at all.
+        await conn.execute("TRUNCATE threat_actor CASCADE")
         await conn.execute("DROP TABLE p903_mig")
     finally:
         await conn.close()
@@ -268,3 +292,42 @@ async def test_grant_surface_matches_contract_in_catalog(roles_db: str) -> None:
             ) is (role != ROLE_API), f"schema CREATE mismatch for {role}"
     finally:
         await conn.close()
+
+
+# --- migration contract (P1-03 convention) applied to 0025 ------------------------------
+
+
+def test_0025_downgrade_drops_roles_and_upgrade_restores_them(roles_db: str) -> None:
+    """0025 round-trip: downgrade drops the roles (guarded), re-upgrade restores them,
+    and per-database state survives untouched (cluster-level roles vs per-DB grants).
+    Runs LAST in the module — it drops the roles cluster-wide; later integration modules
+    re-create them via their own fresh_database migrations (the guards make that safe)."""
+
+    async def seed_survivor() -> None:
+        conn = await _connect_as(ROLE_API, roles_db)
+        try:
+            await conn.execute("INSERT INTO p903_probe (id, note) VALUES (99, 'survivor')")
+        finally:
+            await conn.close()
+
+    async def connect_as_api() -> None:
+        await _connect_as(ROLE_API, roles_db)
+
+    async def verify_survivor() -> None:
+        conn = await _connect_as(ROLE_API, roles_db)
+        try:
+            row = await conn.fetchrow("SELECT note FROM p903_probe WHERE id = 99")
+            assert row["note"] == "survivor", "per-DB state corrupted by the round-trip"
+        finally:
+            await conn.close()
+
+    asyncio.run(seed_survivor())
+    down = run_alembic("downgrade", "0024_run_status_queued", db=roles_db)
+    assert down.returncode == 0, f"0025 downgrade failed:\n{down.stderr}"
+    # Roles dropped → connecting as cti_api must now fail outright.
+    with pytest.raises(asyncpg.PostgresError):
+        asyncio.run(connect_as_api())
+    up = run_alembic("upgrade", "head", db=roles_db)
+    assert up.returncode == 0, f"re-upgrade failed:\n{up.stderr}"
+    # Roles restored with the full surface + the survivor row intact.
+    asyncio.run(verify_survivor())

@@ -15,7 +15,6 @@ import pytest
 
 from app.core import db_roles
 
-
 # --- password validation ----------------------------------------------------------
 
 
@@ -65,22 +64,25 @@ def _joined(stmts: list[str]) -> str:
 
 def test_grants_cover_dml_surface_for_service_roles() -> None:
     joined = _joined(db_roles.grant_statements())
-    for role in (db_roles.ROLE_API, db_roles.ROLE_WORKER):
+    for role in (db_roles.ROLE_API, db_roles.ROLE_WORKER, db_roles.ROLE_MIGRATE):
         assert f"select, insert, update, delete on all tables in schema public to {role}" in joined
         assert f"usage, select on all sequences in schema public to {role}" in joined
+
+
+def test_schema_create_granted_to_worker_and_migrate_only() -> None:
+    joined = _joined(db_roles.schema_grant_statements())
     # The worker's daily partition-maintenance cron calls ensure_future_partitions —
     # a SECURITY INVOKER function that CREATEs TABLE ... PARTITION OF — so the worker
     # needs CREATE on the schema. That is its ONLY extra surface (still no DROP/TRUNCATE).
     assert f"create on schema public to {db_roles.ROLE_WORKER}" in joined
     assert f"create on schema public to {db_roles.ROLE_MIGRATE}" in joined
-
-
-def test_grants_never_include_truncate_or_ddl_to_service_roles() -> None:
-    joined = _joined(db_roles.grant_statements())
-    assert "truncate" not in joined
     # cti_api must NOT be able to create anything in the schema (no DDL surface at all).
-    assert f"create on schema public to {db_roles.ROLE_API};" not in joined
-    assert f"to {db_roles.ROLE_API};" in joined or f" to {db_roles.ROLE_API}" in joined
+    assert db_roles.ROLE_API not in joined
+
+
+def test_grants_never_include_truncate() -> None:
+    joined = _joined(db_roles.grant_statements()) + _joined(db_roles.schema_grant_statements())
+    assert "truncate" not in joined
 
 
 def test_default_privileges_keep_future_migration_tables_readable() -> None:
@@ -98,10 +100,15 @@ def test_default_privileges_keep_future_migration_tables_readable() -> None:
 
 def test_ownership_transfer_moves_public_relations_to_cti_migrate() -> None:
     sql = db_roles.ownership_transfer_sql()
-    assert f"owner to {db_roles.ROLE_MIGRATE}" in sql
+    assert f"owner to {db_roles.ROLE_MIGRATE}" in sql.lower()
     # Iterates the catalog (tables, partitions, sequences) and skips what is already owned.
     assert "pg_class" in sql and "pg_namespace" in sql
     assert db_roles.ROLE_MIGRATE in sql  # the already-owned skip check
+    # Linked (OWNED BY / identity) sequences must be excluded — PG refuses to change
+    # their owner directly; they follow their table automatically (dev-stack discovery:
+    # audit_log_id_seq aborted the whole DO block).
+    assert "pg_depend" in sql and "'i'" in sql
+    assert "pg_depend" in db_roles.ownership_restore_sql()
 
 
 def test_ownership_restore_targets_current_user_for_downgrade() -> None:
@@ -121,18 +128,64 @@ def test_drop_role_is_guarded() -> None:
 
 
 def test_downgrade_restores_ownership_before_dropping_roles() -> None:
-    """PostgreSQL refuses DROP ROLE while the role owns objects — ordering is load-bearing."""
+    """PostgreSQL refuses DROP ROLE while the role owns objects (relations, types,
+    functions) — ordering is load-bearing. Mirrors the real downgrade sequence
+    emitted by migration 0025."""
     statements = (
-        db_roles.revoke_statements()
-        + [db_roles.ownership_restore_sql()]
+        [db_roles.ownership_restore_sql()]
+        + [db_roles.type_ownership_restore_sql()]
+        + [db_roles.function_ownership_restore_sql()]
+        + db_roles.partition_function_restore_statements()
+        + db_roles.revoke_statements()
         + [db_roles.drop_role_sql(r) for r in db_roles.ALL_ROLES]
     )
-    restore_idx = next(
-        i for i, s in enumerate(statements) if "owner to current_user" in s.lower()
-    )
+    restore_idxs = [
+        i
+        for i, s in enumerate(statements)
+        if "owner to current_user" in s.lower()
+    ]
     drop_idxs = [i for i, s in enumerate(statements) if "drop role" in s.lower()]
+    assert restore_idxs, "no ownership-restore found in downgrade statements"
     assert drop_idxs, "no DROP ROLE found in downgrade statements"
-    assert all(i > restore_idx for i in drop_idxs)
+    assert all(i > max(restore_idxs) for i in drop_idxs)
+
+
+def test_type_and_function_transfers_exclude_extension_members() -> None:
+    for sql in (
+        db_roles.type_ownership_transfer_sql(),
+        db_roles.function_ownership_transfer_sql(),
+    ):
+        assert f"owner to {db_roles.ROLE_MIGRATE}" in sql.lower()
+        # Extension members (pg_trgm internals) belong to the extension — never ours
+        # to re-own (pg_depend deptype 'e').
+        assert "deptype = 'e'" in sql
+    types_sql = db_roles.type_ownership_transfer_sql()
+    assert "pg_type" in types_sql and "ALTER TYPE" in types_sql
+    funcs_sql = db_roles.function_ownership_transfer_sql()
+    assert "pg_proc" in funcs_sql and "pg_get_function_identity_arguments" in funcs_sql
+    # Restore counterparts hand everything back to CURRENT_USER.
+    assert "owner to current_user" in db_roles.type_ownership_restore_sql().lower()
+    assert "owner to current_user" in db_roles.function_ownership_restore_sql().lower()
+
+
+def test_partition_function_repair_is_definer_with_narrowed_execute() -> None:
+    joined = _joined(db_roles.partition_function_statements())
+    assert f"owner to {db_roles.ROLE_MIGRATE}" in joined
+    assert "security definer" in joined
+    assert "set search_path" in joined
+    assert "revoke execute on function" in joined and "from public" in joined
+    # Only the worker (legitimate caller) and the migrate role keep EXECUTE.
+    assert f"to {db_roles.ROLE_WORKER}, {db_roles.ROLE_MIGRATE};" in joined
+    assert db_roles.ROLE_API not in joined
+    assert "truncate" not in joined
+
+
+def test_partition_function_restore_returns_to_invoker_and_public() -> None:
+    sql = _joined(db_roles.partition_function_restore_statements())
+    assert "owner to current_user" in sql
+    assert "security invoker" in sql
+    assert "reset search_path" in sql
+    assert "to public" in sql
 
 
 def test_downgrade_revokes_every_surface_that_upgrade_grants() -> None:

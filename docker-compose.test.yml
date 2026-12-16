@@ -34,7 +34,9 @@ services:
     image: threatactors-backend:${CTI_IMAGE_TAG:-test}
     environment:
       ENVIRONMENT: test
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
+      # P9-03: same least-privilege role wiring as the base stack — the overlay inherits
+      # the base env; only the DATABASE (per-module/test DB name) differs.
+      DATABASE_URL: postgresql+asyncpg://cti_api:${CTI_API_DB_PASSWORD:?set CTI_API_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
     ports: !override
       - "127.0.0.1:${API_TEST_PORT:-8001}:8000"
     restart: "no"
@@ -43,5 +45,5 @@ services:
     image: threatactors-backend:${CTI_IMAGE_TAG:-test}
     environment:
       ENVIRONMENT: test
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
+      DATABASE_URL: postgresql+asyncpg://cti_worker:${CTI_WORKER_DB_PASSWORD:?set CTI_WORKER_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
     restart: "no"

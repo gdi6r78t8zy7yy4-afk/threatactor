@@ -28,8 +28,13 @@ worker: ## Start arq worker via compose (dev stack)
 frontend: ## Start Vite dev server
 	npm --prefix frontend run dev
 
-migrate: ## Apply migrations to the dev-stack Postgres
-	$(COMPOSE) exec -T api alembic upgrade head
+migrate: ## Apply migrations to the dev-stack Postgres (P9-03: owner-side role bootstrap, then alembic as cti_migrate)
+	# Stage 1 — idempotent least-privilege role bootstrap as the OWNER (roles are
+	# cluster-level; grants/ownership are per-database). Stage 2 — alembic as cti_migrate
+	# (owns alembic DDL, ADR-028 decision 6). --build: migration code must never be stale
+	# (P7-04 lesson: make migrate broke silently when the image lagged the repo).
+	cd backend && $(PY) scripts/bootstrap_db_roles.py
+	$(COMPOSE) run --rm --build migrate
 
 seed-demo: ## Seed fictional demo data into the dev-stack DB (refuses ENVIRONMENT=production)
 	DEMO_PASSWORD="$${DEMO_PASSWORD:-$$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')}"; \
