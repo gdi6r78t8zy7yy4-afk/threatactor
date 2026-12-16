@@ -54,6 +54,43 @@ database.
 > (`test_seed_demo.py::test_dockerfile_ships_migration_and_script_assets`). Symptom if it ever
 > regresses: `FAILED: No 'script_location' key found in configuration`.
 
+## Database roles & secrets (P9-03 — ADR-028 decision 6, closes the KI-003 note)
+
+Least-privilege roles (migration 0025 + `backend/scripts/bootstrap_db_roles.py`, wired into
+`make migrate` stage 1 — idempotent, safe to re-run):
+
+- `cti_api` — DML only on app tables/sequences; **no DDL/TRUNCATE/DROP** (api container).
+- `cti_worker` — DML + schema CREATE (its operational DDL surface); **no DROP** (worker
+  container). The partition-maintenance cron's `ensure_future_partitions` is **SECURITY
+  DEFINER owned by cti_migrate** (0025 repair — `CREATE TABLE ... PARTITION OF` requires the
+  parent's owner; the worker's cron would fail the moment a partition is actually missing),
+  EXECUTE granted to worker+migrate only.
+- `cti_migrate` — owns alembic DDL. `make migrate` = owner-side bootstrap (stage 1) + one-shot
+  `migrate` compose service running alembic as cti_migrate (stage 2; profile-gated, `--build`
+  per the P7-04 stale-image lesson). **Migrations never run in the api container.**
+- No role has SUPERUSER/CREATEDB/CREATEROLE/REPLICATION (pinned by tests). Backup drills
+  create/drop scratch DBs → they run under the **owner** credential in a maintenance context —
+  deliberate trade-off (ADR-028 d6; sidecar PGUSER unchanged from P8-08).
+
+### New required .env vars (compose fails by name if missing)
+
+| Var | Purpose |
+|---|---|
+| CTI_API_DB_PASSWORD | cti_api role password (`openssl rand -hex 32`, URL-safe) |
+| CTI_WORKER_DB_PASSWORD | cti_worker role password |
+| CTI_MIGRATE_DB_PASSWORD | cti_migrate role password |
+
+Rotation: manual `ALTER ROLE … PASSWORD` + .env update + `docker compose up -d api worker`
+(the bootstrap never re-sets existing passwords — by design).
+
+### Secrets hygiene
+
+- Host `.env` must be **0600**, operator-owned (`chmod 600 .env`).
+- Production secrets are environment-only injection (ADR-028 decision 7): no secrets manager
+  for MVP; gitleaks + committed-secrets scan gate the repo side.
+- CI uses synthetic role passwords in the workflow env ("synthetic by design, CI-only, never
+  reused" — the established precedent).
+
 ## Clean-clone deploy verification (P7-04)
 
 `scripts/clean-clone-test.sh` proves a fresh clone can be operated end to end: clones tracked

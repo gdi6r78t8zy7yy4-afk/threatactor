@@ -32,6 +32,12 @@ startup; arq itself only needs Redis. Violates least privilege once per-service 
 Fix with P1-03 role creation: give api/worker separate Postgres roles and drop DATABASE_URL from
 the worker service (or split a WorkerSettings config that omits it).
 
+P9-03 FOLLOW-UP (2026-12-16): the wontfix rationale (shared `get_settings()` contract) stands, but
+the least-privilege violation this entry flagged is NOW ACTUALLY FIXED — the worker keeps its
+DATABASE_URL (its jobs open engines from settings) but under the **cti_worker** role (no DROP),
+not the owner credential; api runs as **cti_api** (DML only); migrations run as **cti_migrate**
+via the profile-gated one-shot service. See RUNBOOK "Database roles & secrets" + migration 0025.
+
 ## History
 - 2026-11-30 File created (P1-01 QA review).
 
