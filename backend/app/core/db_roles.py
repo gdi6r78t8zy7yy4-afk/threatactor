@@ -207,15 +207,22 @@ def default_privileges_sql(target_role: str) -> list[str]:
 
 
 def _linked_sequence_exclusion() -> str:
-    """Sequences linked to a table (OWNED BY / identity — pg_depend deptype 'i') cannot
-    have their owner changed directly: they FOLLOW their table's owner automatically.
-    Transferring the table is enough; attempting the sequence would abort the whole
-    DO block (observed on the dev stack: audit_log_id_seq)."""
+    """Sequences linked to a table cannot have their owner changed directly — they
+    FOLLOW their table's owner automatically (verified empirically: after
+    ``ALTER TABLE ... OWNER TO cti_migrate`` a serial sequence's owner followed).
+    Transferring the table is enough; attempting the sequence aborts the whole DO
+    block. BOTH pg_depend deptypes matter (QA review 15 F-03-01): identity columns
+    and OWNED BY record deptype 'i' (internal — the dev-stack audit_log_id_seq
+    discovery) and SERIAL columns record deptype 'a' (auto). Filtering only 'i' let
+    serial sequences through: ``FeatureNotSupportedError: cannot change owner of
+    sequence ... linked to table`` mid-bootstrap, exit 1, partial state,
+    deterministic on re-run. SHARED by the transfer and restore paths — one source
+    of truth."""
     return (
         "      AND (c.relkind <> 'S' OR NOT EXISTS ("
         "SELECT 1 FROM pg_depend d "
         "WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid "
-        "AND d.deptype = 'i'))\n"
+        "AND d.deptype IN ('i', 'a')))\n"
     )
 
 
