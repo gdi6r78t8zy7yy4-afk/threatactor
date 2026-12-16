@@ -73,9 +73,10 @@ def test_grants_cover_dml_surface_for_service_roles() -> None:
 
 def test_schema_create_granted_to_worker_and_migrate_only() -> None:
     joined = _joined(db_roles.schema_grant_statements())
-    # The worker's daily partition-maintenance cron calls ensure_future_partitions —
-    # a SECURITY INVOKER function that CREATEs TABLE ... PARTITION OF — so the worker
-    # needs CREATE on the schema. That is its ONLY extra surface (still no DROP/TRUNCATE).
+    # The worker's partition-maintenance surface (its daily cron calls
+    # ensure_future_partitions — repaired to SECURITY DEFINER owned by cti_migrate by
+    # 0025; the schema CREATE grant keeps the role's operational DDL surface coherent).
+    # That is the worker's ONLY extra surface vs cti_api (still no DROP/TRUNCATE).
     assert f"create on schema public to {db_roles.ROLE_WORKER}" in joined
     assert f"create on schema public to {db_roles.ROLE_MIGRATE}" in joined
     # cti_api must NOT be able to create anything in the schema (no DDL surface at all).

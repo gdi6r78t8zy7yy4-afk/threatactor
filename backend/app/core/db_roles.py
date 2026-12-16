@@ -5,10 +5,11 @@ P9-03 / ADR-028 decision 6 (closes the KI-003 wontfix note):
 - ``cti_api``    — the API container's role: DML only (SELECT/INSERT/UPDATE/DELETE on
   tables, USAGE/SELECT on sequences). No DDL, no TRUNCATE, no schema CREATE.
 - ``cti_worker`` — the worker container's role: the same DML surface PLUS ``CREATE`` on
-  schema public. That single extra grant exists because the worker's daily partition-
-  maintenance cron calls ``ensure_future_partitions`` (0022) — a SECURITY INVOKER
-  function that executes ``CREATE TABLE ... PARTITION OF`` with the CALLER's
-  privileges. The worker still cannot DROP/TRUNCATE/ALTER anything.
+  schema public (its operational DDL surface — ADR-028 decision 6 distinguishes it from
+  cti_api with "no DROP" rather than "no DDL"). Its daily partition-maintenance cron
+  calls ``ensure_future_partitions``, which migration 0025 repairs to SECURITY DEFINER
+  owned by cti_migrate (CREATE TABLE ... PARTITION OF requires the PARENT's owner) with
+  EXECUTE granted to this role. The worker still cannot DROP/TRUNCATE/ALTER anything.
 - ``cti_migrate``— owns alembic DDL: relation ownership of every public table/sequence/
   index is transferred to it, so migrations running under it can ALTER/DROP/CREATE.
   It is NOT a superuser and has NO CREATEDB — backup drills create/drop scratch
@@ -182,8 +183,11 @@ def schema_grant_statements() -> list[str]:
     superuser): schema ownership belongs to the database owner, so cti_migrate cannot
     re-apply these itself. cti_api is deliberately absent — no DDL surface at all."""
     return [
-        # ensure_future_partitions (0022) is SECURITY INVOKER: the worker's daily cron
-        # needs CREATE on the schema to add future monthly partitions.
+        # The worker's partition-maintenance surface. The function itself is repaired
+        # to SECURITY DEFINER owned by cti_migrate (see partition_function_statements —
+        # CREATE TABLE ... PARTITION OF requires the PARENT's owner); the schema CREATE
+        # grant keeps the role's operational DDL surface coherent with that job (and
+        # survives any future change to the function's security model).
         f"GRANT CREATE ON SCHEMA public TO {ROLE_WORKER};",
         f"GRANT CREATE ON SCHEMA public TO {ROLE_MIGRATE};",
     ]
