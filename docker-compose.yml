@@ -163,6 +163,41 @@ services:
         condition: service_healthy
     command: ["sh", "/ops/scheduled-backup.sh"]
 
+  # P9-04 / ADR-028 decision 3: off-host encrypted replication of the VERIFIED dumps to
+  # S3-compatible object storage via restic. Opt-in via `--profile offhost` — plain
+  # `docker compose up` never starts it. Runs the digest-pinned restic image and mounts the
+  # SAME backup-dumps volume the sidecar writes (reads dumps + .verified markers, writes
+  # last-copy-status.json). It replicates ONLY dumps the sidecar drill proved restorable (the
+  # .verified marker gate), so a failed-verify dump is never copied and never reported good.
+  # The S3 target is an endpoint+credentials config swap (RESTIC_REPOSITORY + OFFHOST_S3_*):
+  # SeaweedFS in the test tier (docker-compose.test.yml), production S3 in deployment.
+  offhost:
+    profiles: ["offhost"]
+    # tag: restic/restic:0.17.3 (resolved 2026-12-16) — pinned by digest (multi-arch manifest).
+    image: restic/restic:0.17.3@sha256:8f5a62b422a2cb1277ea0dd6e826fe1acf649e5b9f02d60e5268d5fd1976255a
+    # The restic image's entrypoint is /usr/bin/restic; clear it so `sh` (command + `compose run`
+    # overrides) is the process. Verified: entrypoint [] makes both the resident loop and
+    # `docker compose run offhost sh -c ...` execute the shell, with restic still on PATH.
+    entrypoint: []
+    restart: unless-stopped
+    environment:
+      # Repository URL, e.g. s3:http://seaweedfs:8333/<bucket> (test) or your production S3.
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
+      # Repo password — encrypts the repository. KEY LOSS = REPO LOSS. :? fail-by-name.
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?set RESTIC_PASSWORD in .env}
+      # S3 credentials (never echoed). Path-style is required for MinIO/SeaweedFS endpoints.
+      AWS_ACCESS_KEY_ID: ${OFFHOST_S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${OFFHOST_S3_SECRET_KEY:-}
+      AWS_S3_FORCE_PATH_STYLE: ${OFFHOST_S3_FORCE_PATH_STYLE:-true}
+      AWS_REGION: ${OFFHOST_S3_REGION:-us-east-1}
+      BACKUP_OFFHOST_KEEP: ${BACKUP_OFFHOST_KEEP:-7}
+      BACKUP_OFFHOST_INTERVAL_SECONDS: ${BACKUP_OFFHOST_INTERVAL_SECONDS:-86400}
+      OFFHOST_PRUNE: ${OFFHOST_PRUNE:-0}
+    volumes:
+      - backup-dumps:/dumps
+      - ./scripts:/ops:ro
+    command: ["sh", "/ops/offhost-replicate.sh"]
+
 volumes:
   pg-data:
   redis-data:

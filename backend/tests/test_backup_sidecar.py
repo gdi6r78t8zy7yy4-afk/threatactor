@@ -152,13 +152,13 @@ def _clean_volume(side_db: str) -> Iterator[None]:  # noqa: B008 — pytest idio
     """Start and end each test with an empty dumps volume and no scratch DBs."""
     _compose_run(
         "sh", "-c",
-        "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/last-drill-status.json"
+        "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/*.verified /dumps/last-drill-status.json"
         " /dumps/last-drill-status.json.tmp /dumps/.p808-*",
     )
     yield
     _compose_run(
         "sh", "-c",
-        "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/last-drill-status.json"
+        "rm -f /dumps/*.dump /dumps/*.sha256 /dumps/*.verified /dumps/last-drill-status.json"
         " /dumps/last-drill-status.json.tmp /dumps/.p808-*",
     )
     for db in ("threatactors_verify_scratch", "p808_scratch_a"):

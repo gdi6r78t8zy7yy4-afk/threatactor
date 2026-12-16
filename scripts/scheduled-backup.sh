@@ -44,14 +44,22 @@ RUN_ONCE="${RUN_ONCE:-}"
 # -n +0/+1). Invalid → PRUNE stays 0: pruning is skipped entirely this run, with a
 # visible warning. The resident sidecar warns and keeps capturing — it must not
 # crash-loop on a misconfiguration, and it must never delete backups because of a typo.
+# KI-021 (QA review 13 F-10, folded by P9-04): a value with a LEADING ZERO ("08", "014",
+# "0078") used to pass the old "contains a nonzero digit" check and then reach
+# $((KEEP + 1)), where busybox-ash parses leading zeros as OCTAL — "08"/"09"/"0078" are
+# fatal arithmetic syntax errors that abort the prune subshell silently (nothing deleted,
+# but pruning silently skipped), and "014" over-prunes as octal 12. The case below therefore
+# rejects any value starting with '0': a keep count is valid only as ^[1-9][0-9]*$ (no sign,
+# no leading zero), so arithmetic only ever sees clean decimal integers.
 PRUNE=0
 case "$KEEP" in
-  '' | *[!0-9]*) ;;   # empty or non-numeric (covers negatives): invalid
-  *[1-9]*) PRUNE=1 ;; # a non-zero digit present → value is >= 1
-  *) ;;               # all zeros ("0", "00", ...): invalid
+  '' ) ;;              # empty: invalid
+  *[!0-9]* ) ;;        # contains a non-digit (covers -1, abc, +1): invalid
+  0* ) ;;              # KI-021: leading zero — octal-misparse hazard; invalid
+  * ) PRUNE=1 ;;       # ^[1-9][0-9]*$ — clean positive integer, safe for arithmetic
 esac
 if [ "$PRUNE" = 0 ]; then
-  echo "backup: WARNING — BACKUP_KEEP_COUNT='${KEEP}' is not a positive integer; pruning disabled for this run (default 14). Dumps are kept, never deleted, on a misconfigured keep count." >&2
+  echo "backup: WARNING — BACKUP_KEEP_COUNT='${KEEP}' is not a positive integer (no sign, no leading zeros — KI-021); pruning disabled for this run (default 14). Dumps are kept, never deleted, on a misconfigured keep count." >&2
 fi
 STATUS="/dumps/last-drill-status.json"
 mkdir -p /dumps
@@ -121,6 +129,18 @@ iterate() {
         # Restore drill: checksum-first verify + platform proof (verify-backup.sh output
         # flows through, so "verify-backup: OK" / its failure reason land in the logs).
         if sh /ops/verify-backup.sh "$out" "$SCRATCH"; then
+          # P9-04: mark this dump VERIFIED so the off-host replicator (offhost-replicate.sh)
+          # only ever copies dumps this drill proved restorable — a failed-verify dump never
+          # gets a marker, so it is never replicated and never reported as a good off-host
+          # copy. Staged atomically like every other write; a marker-write failure is loud but
+          # non-fatal (the dump stays verified-locally; the replicator simply skips it).
+          if printf 'verified %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"${out}.verified.tmp" \
+             && mv "${out}.verified.tmp" "${out}.verified"; then
+            echo "backup: marked ${out}.verified (off-host replication eligible)"
+          else
+            rm -f "${out}.verified.tmp"
+            echo "backup: WARNING — could not write the verified marker for ${out}; the off-host replicator will skip this dump" >&2
+          fi
           write_status true "capture ${out} verified - checksum match, clean restore into ${SCRATCH}, platform proof passed"
         else
           echo "VERIFY FAILED for ${out} — dump is not verified restorable; see verify-backup output above" >&2
@@ -144,16 +164,22 @@ iterate() {
   # Sidecars go with their dump — an orphaned .sha256 would poison any checksum sweep.
   if [ "$PRUNE" = 1 ] && [ "$captured" = 1 ]; then
     ls -1t /dumps/*.dump 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
-      rm -f "$old" "${old}.sha256" && echo "backup: pruned ${old}"
+      rm -f "$old" "${old}.sha256" "${old}.verified" && echo "backup: pruned ${old}"
     done
     # F-06 (QA review 13): reap sidecars whose dump is gone — the count-based prune
     # iterated *.dump only, so an orphan .sha256 (dump removed externally) survived
     # forever and "would poison any checksum sweep". Only ever deletes .sha256,
     # never a .dump. Gated like count-pruning: an invalid KEEP disables all deletion.
-    for side in /dumps/*.sha256; do
+    # P9-04: the .verified marker is reaped the same way (its dump gone => orphan).
+    for side in /dumps/*.sha256 /dumps/*.verified; do
       [ -e "$side" ] || continue
-      [ -f "${side%.sha256}" ] && continue
-      if rm -f "$side"; then echo "backup: reaped orphan sidecar ${side}"; fi
+      case "$side" in
+        *.sha256)   dump="${side%.sha256}" ;;
+        *.verified) dump="${side%.verified}" ;;
+        *)          continue ;;
+      esac
+      [ -f "$dump" ] && continue
+      if rm -f "$side"; then echo "backup: reaped orphan ${side}"; fi
     done
   fi
 }

@@ -235,7 +235,11 @@ def seaweedfs() -> Iterator[str]:
     status = ""
     while time.time() < deadline:
         status = subprocess.run(
-            ["docker", "inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", cid],
+            [
+                "docker", "inspect",
+                "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
+                cid,
+            ],
             capture_output=True, text=True, timeout=30,
         ).stdout.strip()
         if status == "healthy":
@@ -279,8 +283,12 @@ def test_offhost_script_exists_and_is_wired_for_restic() -> None:
 def test_compose_offhost_service_profile_gated_digest_pinned() -> None:
     doc = _load_compose_yaml(REPO_ROOT / "docker-compose.yml")
     svc = doc["services"].get("offhost")
-    assert svc is not None, "docker-compose.yml must define an 'offhost' service (restic replication)"
-    assert svc.get("profiles") == ["offhost"], "offhost must be profile-gated — default stack unchanged"
+    assert svc is not None, (
+        "docker-compose.yml must define an 'offhost' service (restic replication)"
+    )
+    assert svc.get("profiles") == ["offhost"], (
+        "offhost must be profile-gated — default stack unchanged"
+    )
     img = str(svc.get("image", ""))
     assert "restic" in img, f"offhost must use a restic image, got {img!r}"
     assert "@sha256:" in img, "offhost restic image must be digest-pinned"
@@ -299,7 +307,9 @@ def test_compose_seaweedfs_profile_gated_digest_pinned() -> None:
     doc = _load_compose_yaml(REPO_ROOT / "docker-compose.test.yml")
     svc = doc["services"].get("seaweedfs")
     assert svc is not None, "docker-compose.test.yml must define a 'seaweedfs' S3-API target"
-    assert svc.get("profiles") == ["offhost"], "seaweedfs must be profile-gated — plain up never starts it"
+    assert svc.get("profiles") == ["offhost"], (
+        "seaweedfs must be profile-gated — plain up never starts it"
+    )
     img = str(svc.get("image", ""))
     assert "@sha256:" in img, "seaweedfs image must be digest-pinned"
     assert "seaweedfs" in img.lower(), "the S3 target must be the SeaweedFS image"
@@ -307,7 +317,9 @@ def test_compose_seaweedfs_profile_gated_digest_pinned() -> None:
 
 def test_env_example_documents_restic_password() -> None:
     text = (REPO_ROOT / ".env.example").read_text()
-    assert "RESTIC_PASSWORD" in text, ".env.example must document RESTIC_PASSWORD (new required secret)"
+    assert "RESTIC_PASSWORD" in text, (
+        ".env.example must document RESTIC_PASSWORD (new required secret)"
+    )
 
 
 # --- KI-021 discipline applied to the new BACKUP_OFFHOST_KEEP ------------------------------
@@ -377,13 +389,15 @@ def test_restore_from_s3_produces_a_restorable_platform_database(
     assert copy_status.returncode == 0, f"no last-copy-status.json:\n{rout}"
     status = json.loads(copy_status.stdout)
     assert status.get("ok") is True, f"copy status must report success: {status}"
-    assert isinstance(status.get("ts"), str) and status.get("ts"), f"copy status missing ts: {status}"
+    assert isinstance(status.get("ts"), str) and status.get("ts"), (
+        f"copy status missing ts: {status}"
+    )
     assert isinstance(status.get("detail"), str) and status.get("detail"), status
 
     # 3. restore FROM S3 (restic) back out of the repo into a clean directory.
     rst = _run("offhost", "sh", "-c",
                "rm -rf /dumps/restore && mkdir -p /dumps/restore && "
-               f"restic -r $RESTIC_REPOSITORY restore latest --target /dumps/restore",
+               "restic -r $RESTIC_REPOSITORY restore latest --target /dumps/restore",
                env_extra={
                    "RESTIC_REPOSITORY": RESTIC_REPO,
                    "RESTIC_PASSWORD": OFFHOST_RESTIC_PASSWORD,
@@ -445,6 +459,11 @@ def test_no_verified_dump_never_claims_a_good_copy(_clean_dumps: None, seaweedfs
         "AWS_REGION": "us-east-1",
         "BACKUP_OFFHOST_KEEP": "5",
     }, timeout=300)
+    # The off-host script must survive (exit 0) even with nothing to replicate — it records
+    # the absence honestly rather than crashing.
+    assert proc.returncode == 0, (
+        f"off-host script must survive a no-verified-dump run:\n{proc.stdout}\n{proc.stderr}"
+    )
     # The sidecar has not run in this test's cleaned volume: nothing verified to replicate.
     status_proc = _run("offhost", "sh", "-c", "cat /dumps/last-copy-status.json 2>/dev/null")
     if status_proc.returncode == 0:

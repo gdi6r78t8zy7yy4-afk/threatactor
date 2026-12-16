@@ -47,3 +47,32 @@ services:
       ENVIRONMENT: test
       DATABASE_URL: postgresql+asyncpg://cti_worker:${CTI_WORKER_DB_PASSWORD:?set CTI_WORKER_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_TEST_DB:-threatactors_test}
     restart: "no"
+
+  # P9-04 / ADR-028 decision 3: SeaweedFS — a REAL S3-API-compatible object store used as the
+  # off-host replication target so the restore-from-S3 proof runs against a real S3 endpoint
+  # (no production credentials, no in-process fakes). Profile-gated: plain `docker compose up`
+  # and `make ci` never start it. VEHICLE NOTE: ADR-028 named MinIO, but MinIO is no longer
+  # anonymously pullable — its Docker Hub repository was deleted (2026-09-11) and quay.io now
+  # rejects anonymous pulls (401) — and it is unmaintained (repo archived). SeaweedFS is the
+  # maintained substitute; its README lists restic as a supported S3 client. `weed mini` (the
+  # image default) auto-creates S3_BUCKET and accepts these credentials. Synthetic test-only
+  # values — overridable via .env, never real secrets.
+  seaweedfs:
+    profiles: ["offhost"]
+    # tag: 4.58 (resolved 2026-12-16) — pinned by digest (multi-arch manifest list).
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    environment:
+      AWS_ACCESS_KEY_ID: ${OFFHOST_S3_ACCESS_KEY:-p904-test-access}
+      AWS_SECRET_ACCESS_KEY: ${OFFHOST_S3_SECRET_KEY:-p904-test-secret-key}
+      S3_BUCKET: ${OFFHOST_S3_BUCKET:-p904-offhost}
+    volumes:
+      - type: tmpfs
+        target: /data
+    # S3 gateway answers on :8333 as soon as it is up; any HTTP response (even 403) = ready.
+    healthcheck:
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://localhost:8333/"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+    restart: "no"
