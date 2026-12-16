@@ -221,7 +221,8 @@ class TestProvisioningProductionPath:
             _create(f"prod-{role}@cu.example", role, clearance, env)
 
         rows = await _sql(
-            "SELECT u.email, a.actor_user_id, a.target_type, a.target_id, a.details"
+            "SELECT u.email, a.actor_user_id, a.target_type, a.target_id,"
+            " a.details::text AS details"
             " FROM audit_log a JOIN users u ON u.id = CAST(a.target_id AS uuid)"
             " WHERE a.action = 'user.created' AND u.email LIKE 'prod-%@cu.example'"
             " ORDER BY u.email"
@@ -233,10 +234,13 @@ class TestProvisioningProductionPath:
             # Design point: audit_log.actor_user_id is a nullable uuid FK — a CLI actor
             # cannot be one, and we must NOT fake a user id. The actor identity lives in
             # details.actor as 'cli:<os-user>' (pinned USER=cu-test-operator in the env).
+            import json
+
+            details: dict[str, Any] = json.loads(str(r["details"]))
             assert r["actor_user_id"] is None
-            assert r["details"]["actor"] == "cli:cu-test-operator"
-            assert r["details"]["email"] == email
-            assert r["details"]["role"] in {"admin", "analyst", "reader"}
+            assert details["actor"] == "cli:cu-test-operator"
+            assert details["email"] == email
+            assert details["role"] in {"admin", "analyst", "reader"}
             assert r["target_type"] == "user"
             assert str(r["target_id"]) != ""
 
