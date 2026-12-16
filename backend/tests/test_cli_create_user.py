@@ -147,6 +147,47 @@ class TestValidationMatrix:
         monkeypatch.setenv("CTI_CREATE_USER_PASSWORD", "EnvPw-12345!")
         assert cli.resolve_password() == "EnvPw-12345!"
 
+    def test_interactive_prompt_with_confirmation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Default path: TTY present → getpass prompt + confirmation must agree."""
+        import getpass
+
+        from app import cli
+
+        monkeypatch.delenv("CTI_CREATE_USER_PASSWORD", raising=False)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        answers = iter(["Interact1ve-Pw!", "Interact1ve-Pw!"])
+        monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(answers))
+        assert cli.resolve_password() == "Interact1ve-Pw!"
+
+    def test_interactive_prompt_mismatch_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import getpass
+
+        from app import cli
+
+        monkeypatch.delenv("CTI_CREATE_USER_PASSWORD", raising=False)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        answers = iter(["Typo-Pw-12345!", "Typo-Pw-54321!"])
+        monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(answers))
+        with pytest.raises(cli.CliUsageError):
+            cli.resolve_password()
+
+    def test_interactive_empty_password_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import getpass
+
+        from app import cli
+
+        monkeypatch.delenv("CTI_CREATE_USER_PASSWORD", raising=False)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+        with pytest.raises(cli.CliUsageError):
+            cli.resolve_password()
+
     def test_cli_never_accepts_password_argument(self) -> None:
         """Process-listing leak guard: there must be no --password flag at all."""
         proc = _run_cli(
