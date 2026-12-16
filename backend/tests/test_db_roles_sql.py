@@ -11,6 +11,8 @@ PostgreSQL refuses to drop a role that owns objects).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.core import db_roles
@@ -186,6 +188,63 @@ def test_partition_function_restore_returns_to_invoker_and_public() -> None:
     assert "security invoker" in sql
     assert "reset search_path" in sql
     assert "to public" in sql
+
+
+# --- password resolution (env-first, repo-root .env fallback) ---------------------------
+# HONEST NOTE: added AFTER the [feat] commit — these pass immediately (not red-first);
+# they pin the resolution contract the migration/bootstrap rely on (P1-01 fail-fast
+# semantics + SQL-literal safety at the boundary).
+
+
+def test_dotenv_value_prefers_environment_then_repo_root_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(db_roles, "_REPO_ROOT", tmp_path)
+    (tmp_path / ".env").write_text("P903_VAR=from-dotenv\nOTHER=x\n")
+    monkeypatch.delenv("P903_VAR", raising=False)
+    assert db_roles.dotenv_value("P903_VAR") == "from-dotenv"
+    monkeypatch.setenv("P903_VAR", "from-env")
+    assert db_roles.dotenv_value("P903_VAR") == "from-env"  # env wins
+    assert db_roles.dotenv_value("P903_ABSENT") is None
+
+
+def test_resolve_role_passwords_requires_only_missing_roles(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(db_roles, "_REPO_ROOT", tmp_path)
+    (tmp_path / ".env").write_text(
+        "CTI_API_DB_PASSWORD=api-pw\n"
+        "CTI_WORKER_DB_PASSWORD=worker-pw\n"
+        "CTI_MIGRATE_DB_PASSWORD=migrate-pw\n"
+    )
+    for var in db_roles.PASSWORD_ENV_VAR.values():
+        monkeypatch.delenv(var, raising=False)
+    # Only the MISSING roles need passwords — an existing role never re-sets one.
+    got = db_roles.resolve_role_passwords({db_roles.ROLE_API})
+    assert got == {db_roles.ROLE_API: "api-pw"}
+
+
+def test_resolve_role_passwords_names_absent_variables(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(db_roles, "_REPO_ROOT", tmp_path)
+    (tmp_path / ".env").write_text("UNRELATED=1\n")  # no CTI_* vars at all
+    for var in db_roles.PASSWORD_ENV_VAR.values():
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(RuntimeError) as exc_info:
+        db_roles.resolve_role_passwords({db_roles.ROLE_MIGRATE})
+    # P1-01 fail-fast-by-name contract: the absent variable is named.
+    assert db_roles.PASSWORD_ENV_VAR[db_roles.ROLE_MIGRATE] in str(exc_info.value)
+
+
+def test_resolve_role_passwords_rejects_sql_hostile_values(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(db_roles, "_REPO_ROOT", tmp_path)
+    (tmp_path / ".env").write_text("CTI_API_DB_PASSWORD=bad'quote\n")
+    monkeypatch.delenv("CTI_API_DB_PASSWORD", raising=False)
+    with pytest.raises(ValueError, match=db_roles.PASSWORD_ENV_VAR[db_roles.ROLE_API]):
+        db_roles.resolve_role_passwords({db_roles.ROLE_API})
 
 
 def test_downgrade_revokes_every_surface_that_upgrade_grants() -> None:
