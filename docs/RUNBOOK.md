@@ -281,6 +281,45 @@ api/postgres/redis stay 127.0.0.1-host-bound / compose-internal.
 - Known trade-off (recorded for hardening): the upstream Caddy image runs as root
   (no non-root user, /data root-owned); single-purpose and Docker-sandboxed.
 
+## User provisioning & access management (P9-06 — production path)
+
+The platform has no public registration. Provision accounts with the management CLI against
+the production database:
+
+```
+ENVIRONMENT=production DATABASE_URL=postgresql+asyncpg://… python -m app.cli create-user \
+  --email <email> --role <admin|analyst|reader> [--clearance <CLEAR|GREEN|AMBER|RED>]
+```
+
+Password is **never** a CLI argument (process-listing leak). Either set
+`CTI_CREATE_USER_PASSWORD` for scripted provisioning, or run interactively (TTY) for a hidden
+getpass prompt with confirmation. Minimum 8 characters (login parity). Clearance defaults to
+`CLEAR` (least privilege); the TLP vocabulary is `CLEAR/GREEN/AMBER/RED`. Exit codes:
+0 created · 2 invalid input (nothing written) · 3 user already exists (no overwrite) ·
+4 created but audit failed (investigate immediately). Every creation is audited
+(`action='user.created'`; operator recorded as `details.actor='cli:<os-user>'`,
+`actor_user_id` NULL by design — the audit actor column is a user FK). The dev seeder
+`seed-users` refuses `ENVIRONMENT=production` (demo credentials); it is not part of the
+production path. After creating an account, verify login, then issue connector API tokens
+per the section below.
+
+### Connector API-token issuance (admin only)
+
+1. Log in as admin (`POST /api/v1/auth/login` with cookie session) — the session sets
+   `access_token`, `refresh_token` and a readable `csrf_token` cookie.
+2. `POST /api/v1/api-tokens` with JSON `{"name": "<connector-name>", "scopes": ["<scope>", …]}`
+   (name 1–120 chars; ≤50 scopes), sending the `X-CSRF-Token` header equal to the `csrf_token`
+   cookie value. Requires role **admin** (403 otherwise) and the CSRF header on state-changing calls.
+3. Response `201`: `{"id", "name", "scopes", "token"}` — the `token` (`cti_…`) is the plaintext,
+   shown **exactly once**; only its sha256 hash is stored. Capture it immediately into the
+   connector's secret store; it cannot be recovered later.
+4. Audit: issuance records `api_token.created` (actor = issuing admin);
+   `GET /api/v1/api-tokens` lists active tokens (metadata only — never hashes);
+   `DELETE /api/v1/api-tokens/{id}` soft-revokes (204, audited `api_token.revoked`).
+5. Note: scopes are currently free-form labels; bearer authentication resolves to the issuing
+   user's role/clearance (no per-scope enforcement yet — follow-up candidate).
+6. Rotation: issue a new token, update the connector, revoke the old one.
+
 ## Connector configuration
 
 Connectors (MISP, MITRE ATT&CK STIX, NVD, CISA KEV/advisories, EPSS) are triggered per-run via
