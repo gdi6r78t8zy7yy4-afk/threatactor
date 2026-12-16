@@ -71,16 +71,23 @@ def test_grants_cover_dml_surface_for_service_roles() -> None:
         assert f"usage, select on all sequences in schema public to {role}" in joined
 
 
-def test_schema_create_granted_to_worker_and_migrate_only() -> None:
+def test_schema_create_migrate_only_worker_legacy_grant_revoked() -> None:
     joined = _joined(db_roles.schema_grant_statements())
-    # The worker's partition-maintenance surface (its daily cron calls
-    # ensure_future_partitions — repaired to SECURITY DEFINER owned by cti_migrate by
-    # 0025; the schema CREATE grant keeps the role's operational DDL surface coherent).
-    # That is the worker's ONLY extra surface vs cti_api (still no DROP/TRUNCATE).
-    assert f"create on schema public to {db_roles.ROLE_WORKER}" in joined
-    assert f"create on schema public to {db_roles.ROLE_MIGRATE}" in joined
-    # cti_api must NOT be able to create anything in the schema (no DDL surface at all).
-    assert db_roles.ROLE_API not in joined
+    # QA review 15 F-03-02 (tightened per orchestrator decision): the worker's CREATE
+    # on schema public was proven UNNECESSARY — the partition cron goes through the
+    # SECURITY DEFINER ensure_future_partitions, which runs as cti_migrate (which holds
+    # schema CREATE itself; QA reproduced both directions on postgres:16). The worker
+    # keeps the same DML surface as cti_api and NO schema CREATE (stricter than the
+    # acceptance "no DROP" wording — deliberate hardening deviation, PM ratification).
+    # The legacy grant is explicitly REVOKED so databases bootstrapped before this
+    # fix converge on the next bootstrap/0025 run (REVOKE of an unheld privilege is a
+    # PostgreSQL no-op, so this is idempotent).
+    assert f"grant create on schema public to {db_roles.ROLE_MIGRATE}" in joined
+    assert f"revoke create on schema public from {db_roles.ROLE_WORKER}" in joined
+    # Nobody but the migrate role may CREATE in the schema: not the worker (F-03-02),
+    # not the api (no DDL surface at all).
+    assert f"grant create on schema public to {db_roles.ROLE_WORKER}" not in joined
+    assert f"grant create on schema public to {db_roles.ROLE_API}" not in joined
 
 
 def test_grants_never_include_truncate() -> None:

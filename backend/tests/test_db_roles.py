@@ -166,7 +166,7 @@ async def test_cti_api_cannot_create_partitions(roles_db: str) -> None:
         await conn.close()
 
 
-# --- cti_worker: DML + partition maintenance, NO DROP/TRUNCATE/ALTER --------------------
+# --- cti_worker: DML + partition maintenance, NO DDL/DROP/TRUNCATE/ALTER ----------------
 
 
 async def test_cti_worker_full_dml_surface(roles_db: str) -> None:
@@ -188,9 +188,31 @@ async def test_cti_worker_cannot_drop_truncate_or_alter(roles_db: str) -> None:
         await _denied(conn.execute("DROP TABLE p903_probe"))
         await _denied(conn.execute("TRUNCATE p903_probe"))
         await _denied(conn.execute("ALTER TABLE p903_probe ADD COLUMN z integer"))
-        # The worker's ONE extra surface: CREATE on schema public (partition maintenance).
-        await conn.execute("CREATE TABLE p903_worker_probe (x integer)")
-        await conn.execute("DROP TABLE p903_worker_probe")  # it owns what it just created
+        # QA review 15 F-03-02 (scope change, tightened): the worker's CREATE on schema
+        # public was proven unnecessary — the partition cron goes through the SECURITY
+        # DEFINER ensure_future_partitions (runs as cti_migrate, which holds CREATE).
+        # The worker now gets the same 42501 as cti_api (see the dedicated pin below).
+        await _denied(conn.execute("CREATE TABLE p903_worker_probe (x integer)"))
+        # Nothing above may have partially landed.
+        rows = await conn.fetch(
+            "SELECT 1 FROM information_schema.tables WHERE table_name = 'p903_worker_probe'"
+        )
+        assert not rows
+    finally:
+        await conn.close()
+
+
+async def test_cti_worker_cannot_create_tables_in_public(roles_db: str) -> None:
+    """QA review 15 F-03-02 pin: as cti_worker, CREATE TABLE public.<x> must fail
+    42501. Pre-fix this SUCCEEDED (the worker held GRANT CREATE ON SCHEMA public) —
+    that grant was headroom, not necessity: the daily partition cron calls
+    ensure_future_partitions, a SECURITY DEFINER function owned by cti_migrate (the
+    parent tables' owner), so the worker never needs schema CREATE itself. The
+    partition-maintenance proof is test_worker_partition_maintenance_works_under_
+    restricted_role below — it keeps passing through the DEFINER path."""
+    conn = await _connect_as(ROLE_WORKER, roles_db)
+    try:
+        await _denied(conn.execute("CREATE TABLE public.p903_worker_ddl_pin (x integer)"))
     finally:
         await conn.close()
 
@@ -293,9 +315,14 @@ async def test_grant_surface_matches_contract_in_catalog(roles_db: str) -> None:
         )
         assert refused is False, "cti_api must NOT hold TRUNCATE"
         for role in ALL_ROLES:
+            # QA review 15 F-03-02 (scope change, tightened): schema CREATE is now
+            # cti_migrate-ONLY — the worker's legacy grant was proven unnecessary
+            # (partition cron runs through the SECURITY DEFINER function as
+            # cti_migrate) and is revoked; cti_api never had it.
+            expected = role == ROLE_MIGRATE
             assert await conn.fetchval(
                 "SELECT has_schema_privilege($1, 'public', 'CREATE')", role
-            ) is (role != ROLE_API), f"schema CREATE mismatch for {role}"
+            ) is expected, f"schema CREATE mismatch for {role}"
     finally:
         await conn.close()
 
