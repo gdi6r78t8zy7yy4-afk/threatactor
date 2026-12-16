@@ -27,12 +27,17 @@ import os
 import secrets
 import sys
 
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 #: user_role enum (migration 0001_auth) — the app's only role vocabulary.
 VALID_ROLES: tuple[str, ...] = ("admin", "analyst", "reader")
+
+#: The login boundary's own type (schemas/auth.py LoginRequest.email) — provisioning parity
+#: (F-06-01, QA review 14): the CLI must never accept an account that could never log in.
+_EMAIL_ADAPTER = TypeAdapter(EmailStr)
 
 #: Scripted-use password source. Never a CLI argument (process-listing leak).
 PASSWORD_ENV_VAR = "CTI_CREATE_USER_PASSWORD"  # nosec B105 — env-var NAME, not a credential
@@ -72,6 +77,16 @@ def validate_provision_inputs(email: str, role: str, clearance: str, password: s
     local, sep, domain = email.partition("@")
     if not sep or not local or not domain or "@" in domain:
         raise CliUsageError(f"invalid email {email!r}: expected exactly one '@'")
+    # F-06-01 (QA review 14): the login boundary is the authority. The manual checks above
+    # are cheap clear-message pre-filters; this guarantees the contract "whatever the CLI
+    # accepts, /auth/login accepts" — no inert accounts from the provisioning path.
+    try:
+        _EMAIL_ADAPTER.validate_python(email)
+    except ValidationError:
+        raise CliUsageError(
+            f"invalid email {email!r}: rejected by the login boundary (EmailStr) — "
+            "the account could never log in"
+        ) from None
     if not role:
         raise CliUsageError("--role is required")
     if role not in VALID_ROLES:
