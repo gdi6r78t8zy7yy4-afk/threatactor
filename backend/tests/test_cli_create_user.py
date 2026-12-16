@@ -123,6 +123,56 @@ class TestValidationMatrix:
         with pytest.raises(cli.CliUsageError):
             cli.validate_provision_inputs(email, "admin", "CLEAR", "LongEnough1!")
 
+    # --- F-06-01 (QA review 14): CLI email validation must not be LOOSER than the login
+    # boundary (LoginRequest.email is pydantic EmailStr) — an account the CLI creates that
+    # the login boundary rejects could never log in (inert account). QA reproduced these
+    # nine as accepted by the hand-rolled CLI check and rejected by EmailStr.
+    DIVERGENT_EMAILS = [
+        "a@b",
+        "user@example..com",
+        "user@localhost",
+        "user@exa\u200bmple.com",  # zero-width space — isspace() is False
+        "user@-bad.com",
+        "user@bad-.com",
+        ".user@e.com",
+        "user.@e.com",
+        "user@e.com.",
+    ]
+
+    @pytest.mark.parametrize("email", DIVERGENT_EMAILS)
+    def test_login_boundary_divergent_emails_rejected(self, email: str) -> None:
+        from app import cli
+
+        with pytest.raises(cli.CliUsageError):
+            cli.validate_provision_inputs(email, "admin", "CLEAR", "LongEnough1!")
+
+    @pytest.mark.parametrize(
+        "email", DIVERGENT_EMAILS + ["user@example.com", "USER@EXAMPLE.COM"]
+    )
+    def test_email_parity_with_login_boundary(self, email: str) -> None:
+        """The contract: whatever the CLI accepts, the login boundary (EmailStr) accepts.
+
+        The reverse (CLI stricter than login) is acceptable conservatism; the defect
+        direction is an account that can never log in.
+        """
+        from pydantic import EmailStr, TypeAdapter, ValidationError
+
+        from app import cli
+
+        cli_accepted = True
+        try:
+            cli.validate_provision_inputs(email, "admin", "CLEAR", "LongEnough1!")
+        except cli.CliUsageError:
+            cli_accepted = False
+        login_accepted = True
+        try:
+            TypeAdapter(EmailStr).validate_python(email)
+        except ValidationError:
+            login_accepted = False
+        assert not (cli_accepted and not login_accepted), (
+            f"CLI accepted {email!r} which the login boundary rejects — inert account"
+        )
+
     @pytest.mark.parametrize("password", ["", "short1!"])  # login requires >= 8 (LoginRequest)
     def test_short_password_rejected(self, password: str) -> None:
         from app import cli
@@ -296,7 +346,8 @@ class TestProvisioningProductionPath:
         first = _create("dup-admin@cu.example", "admin", "GREEN", env)
         assert first.returncode == 0, first.stderr
         again = _create("dup-admin@cu.example", "admin", "GREEN", env)
-        assert again.returncode != 0, "silent overwrite / duplicate accepted!"
+        # F-06-02 pin (green-on-arrival): the documented contract is exit 3, not merely non-zero.
+        assert again.returncode == 3, "silent overwrite / duplicate accepted!"
         assert "exists" in (again.stdout + again.stderr).lower()
 
         rows = await _sql("SELECT count(*) AS n FROM users WHERE email = 'dup-admin@cu.example'")
@@ -330,3 +381,41 @@ class TestProvisioningProductionPath:
         assert "password" in (proc.stdout + proc.stderr).lower()
         rows = await _sql("SELECT count(*) AS n FROM users WHERE email = 'nopw@cu.example'")
         assert rows[0]["n"] == 0  # type: ignore[index]
+
+
+class TestExitCodePins:
+    """F-06-02 pin (green-on-arrival — the exit-4 path exists and is correct by reading;
+    these tests pin the documented contract so it cannot silently change): user created
+    but the audit insert failed → exit 4 + loud stderr traceability warning."""
+
+    async def test_audit_failure_exits_4_with_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import uuid
+
+        from app import cli
+
+        async def _no_user(engine: object, email: str) -> None:
+            return None
+
+        async def _created(engine: object, email: str, password: str, role: str,
+                           clearance: str) -> uuid.UUID:
+            return uuid.uuid4()
+
+        async def _audit_boom(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("audit insert exploded")
+
+        # _create_user_impl imports these from the module at call time, so patching the
+        # module attributes takes effect; the engine stays lazy — nothing dials the DB.
+        monkeypatch.setattr("app.services.auth_service.get_user_by_email", _no_user)
+        monkeypatch.setattr("app.services.auth_service.create_user", _created)
+        monkeypatch.setattr("app.services.auth_service.audit", _audit_boom)
+
+        rc = await cli._create_user_impl(
+            "postgresql+asyncpg://x:y@127.0.0.1:1/nope",  # never dialed
+            "u@example.com", "admin", "CLEAR", "LongEnough1!",
+        )
+        assert rc == 4
+        err = capsys.readouterr().err
+        assert "audit row FAILED" in err
+        assert "traceability gap" in err
