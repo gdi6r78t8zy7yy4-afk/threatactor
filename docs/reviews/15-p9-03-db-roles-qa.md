@@ -240,3 +240,170 @@ re-ran is green with echoed exit codes. The post-stamp 0025 divergence is resolv
 and the role unit + integration suites re-run green. F-03-02 (worker schema-CREATE scope) is a PM
 decision, not a gate. P9-04 may dispatch after the F-03-01 remediation lands — it does not depend
 on this finding.
+
+---
+
+# Scoped re-review (remediation) — 2026-12-16, same independent reviewer
+
+Scope: verify the remediation commits after my REJECT (50236b4) — 91e2b32 → ea046b9 (F-03-01) and
+50437ec → 41800f9 (F-03-02), plus docs fold 277bd7c. Method: re-execute, don't trust. All commands
+run by me on this machine against the live test stack (127.0.0.1:15432) and a throwaway container;
+exit codes echoed per KI-018. Implementation and shared docs were read-only to me; my scratch
+artifacts (2 worktree/script files, 1 container, 2 scratch DBs, 1 temporary cluster password
+rotation) are all removed/restored — stacks left as found.
+
+## Per-finding verdicts
+
+### F-03-01 (Major, serial-seq deptype gap) — **CLOSED**
+
+- **TDD order + red honesty (re-executed).** 91e2b32 is test-only (`git show --stat`: exactly
+  `backend/tests/test_db_roles.py` + `test_db_roles_sql.py`) and precedes green ea046b9. I created
+  a detached worktree at 91e2b32 and re-ran the pin: the integration test fails with **my exact
+  crash class** — `asyncpg.exceptions.FeatureNotSupportedError: cannot change owner of sequence
+  "p903_serial_pin_id_seq" DETAIL: Sequence ... is linked to table "p903_serial_pin"`, exit 1 —
+  not a different error. The unit pin fails pre-fix on the missing `deptype in ('i', 'a')`
+  (AssertionError). The worktree was removed afterwards.
+- **The fix (read + re-executed).** `_linked_sequence_exclusion()` now filters
+  `d.deptype IN ('i', 'a')` (`backend/app/core/db_roles.py:230`) and is consumed by
+  `ownership_transfer_sql` (line 250) AND `ownership_restore_sql` (line 277) — one source of
+  truth, sharing confirmed by grep + read. Migration 0025 and bootstrap consume the helper and
+  needed no change (their diffs confirm).
+- **Fresh-container serial repro (my original scenario, re-run).** Throwaway
+  `postgres:16-alpine@sha256:f2f987…` container (the compose-pinned digest) on port 25432:
+  serial table `qa15_pre (id serial PRIMARY KEY)` created **before** the chain, then the full
+  25-migration chain as owner → **exit 0** (0025's own superuser-path transfer survives the
+  serial sequence — the true crash path, not just bootstrap). Then `bootstrap_db_roles.py` →
+  **exit 0**, no crash; catalog: `seq_link_a_deps=1` (deptype-'a' link intact),
+  `table_owner=cti_migrate`, `seq_owner=cti_migrate` (the sequence FOLLOWS its table — the
+  empirical basis for skipping it). Downgrade 0025→0024 → **exit 0**; upgrade →head → **exit 0**;
+  post-round-trip owners intact. Container removed.
+- **Test-stack idempotency interaction.** With a serial table created post-0025, bootstrap run
+  #1 transfers it (exit 0, table→cti_migrate, sequence skipped and following), run #2 reports
+  "0 relation(s) transferred" (exit 0). See item (a) below for the count cosmetic.
+- **Suites (my runs):** role unit `tests/test_db_roles_sql.py` **27 passed, exit 0**; role
+  integration `tests/test_db_roles.py` **13 passed, exit 0** (includes the new serial pin and the
+  unchanged DEFINER necessity proof).
+
+### F-03-02 (Minor, worker schema-CREATE — tightened per orchestrator decision) — **CLOSED**
+
+- **TDD order + red honesty (re-executed).** 50437ec is test-only (same two test files) and
+  precedes green 41800f9. Re-ran at 50437ec in the worktree: unit pin fails
+  `AssertionError: assert 'revoke create on schema public from cti_worker' in 'grant create on
+  schema public to cti_worker;\ngrant create on schema public to cti_migrate;'`, exit 1 —
+  honest red.
+- **The fix (read + independent spot-check, not via the suite).** `schema_grant_statements()`
+  now emits `REVOKE CREATE ON SCHEMA public FROM cti_worker` + `GRANT ... TO cti_migrate` only.
+  My own probe script against a scratch DB on the test stack (fresh `alembic upgrade head` as
+  owner first) reproduced: catalog `has_schema_privilege('public','CREATE')` → api **False**,
+  worker **False**, migrate **True**; worker direct `CREATE TABLE public.x` → **42501**
+  (InsufficientPrivilegeError); api CREATE → **42501** (unchanged); worker + api SELECT on
+  audit_log OK (DML unchanged); `ensure_future_partitions` owner=cti_migrate,
+  `prosecdef=True`, EXECUTE worker=True/api=False; worker calling the function end-to-end created
+  **25 partitions, all owned by cti_migrate** (the DEFINER path — the necessity proof — still
+  works). No role gained anything: worker and api are strictly narrower than before; migrate and
+  api surfaces unchanged. Spot-check exit 0.
+- **Heal mechanism (re-executed with teeth).** Simulated a pre-fix database (manual `GRANT CREATE
+  ON SCHEMA public TO cti_worker`) → bootstrap run #1 → worker's schema CREATE now **False**
+  (healed); run #2 clean. REVOKE-of-unheld-privilege is a PG no-op, confirmed by every fresh-DB
+  path running the same statement list without error (fresh container chain, CI-style tier).
+- **Idempotency teeth preserved (my rotated-password pattern, re-run).** Rotated the cti_worker
+  password on the test cluster, ran bootstrap ×2 against a scratch DB: "password NOT re-set" for
+  all three roles, run #2 "0 relation(s) transferred" exit 0; the **rotated password still works**
+  and the **original .env password is rejected** — bootstrap never re-sets credentials. Cluster
+  restored afterwards (original password re-set and verified, scratch DB dropped).
+- **Deviation for PM.** The tightening is stricter than the accepted row wording ("cti_worker —
+  no DROP" allowed the grant). Recorded as a deliberate hardening deviation in the commit
+  messages, TASKS.md and TEST_RESULTS.md; PM ratification is the PM gate, not a QA blocker (my
+  review 15 already graded F-03-02 "PM decision, non-blocking").
+
+## Migration 0025 hunk classification (50236b4..HEAD — only 41800f9 touched it; +29/−21)
+
+| Hunk | Location | Classification |
+|---|---|---|
+| 1 | module docstring ¶1 (role summary) | **comment-only** |
+| 2 | module docstring ¶2 (schema-CREATE paragraph) | **comment-only** |
+| 3 | `upgrade()` step-3 inline comment | **comment-only** |
+| 4 | `else:` verify branch — loop over (worker, migrate) replaced by single `ROLE_MIGRATE` check | **behavioural** (the intended change; post-revoke the old loop would RuntimeError on every cti_migrate run) |
+
+The implementer's claim ("everything else in 0025 is comment-only and stamp-safe") is **verified**:
+hunks 1–3 are docstring/comment text, which cannot affect alembic stamping (stamp = revision id,
+not content); a dev volume already stamped 0025 is unaffected. The verify-only-migrate branch
+(the implementer's explicit re-scrutiny ask) was probed on the throwaway container in all four
+modes:
+- **Fresh-DB / CI-style (0025 alone, superuser path):** full chain on the fresh container → exit 0
+  (grants + revoke heal applied; twice — initial chain and post-round-trip upgrade).
+- **Dev bootstrap path (alembic as cti_migrate):** downgrade→0024 as owner, bootstrap as owner,
+  then `alembic upgrade head` **as cti_migrate** → 0025 runs, verify branch passes → exit 0.
+- **Negative case (beyond happy path):** stamped 0024, manually revoked migrate's CREATE, ran
+  upgrade as cti_migrate → **RuntimeError "P9-03: cti_migrate lacks CREATE on schema public …"
+  exit 1** — the branch still fails loudly, now naming the right role.
+- **Recorded observation (not a finding):** the verify branch does NOT assert the worker *lacks*
+  CREATE, so a pre-fix DB that is never re-bootstrapped keeps the stale worker grant until the
+  next superuser-path run. This matches the documented heal semantics ("heals pre-fix databases
+  on the next bootstrap/0025 superuser-path run") and the blast radius is the pre-fix headroom
+  itself; fine to leave, noted for the record.
+
+## Judgment on the remediation's flagged items
+
+- **(a) Cosmetic over-report — agree with leaving it, not a finding.** Reproduced: with a
+  post-0025 serial table, bootstrap run #1 printed "3 relation(s) transferred" — the pre-filter
+  `pending` count sees 3 pg_class entries (table, serial sequence, PK index) while the transfer
+  loop moves only what it must (the sequence is excluded — it follows its table). Run #2's
+  "0 transferred" — the idempotency signal — is unaffected (verified). It is a summary-metric
+  inaccuracy only; scope discipline to leave it is the right call. If ever touched, the fix is to
+  count with the same exclusion filter.
+- **(b) KI-027 — accurate.** The entry matches the implementer's description exactly: bootstrap
+  against a shared cluster's main DB leaves pg_default_acl entries + schema-CREATE privs →
+  cluster-wide pg_shdepend deps blocking DROP ROLE → broke `make alembic-fresh`; pollution found,
+  cleaned, role-deps verified 0 afterwards; bounded impact (standard paths unaffected); cleanup
+  recipe recorded; placement follows the file's newest-first convention. Minor style note only:
+  the recipe is a one-line paraphrase rather than exact SQL — acceptable for a known-issues entry.
+- **(c) Coverage — claim re-measured and holds.** My run (role unit + integration,
+  `--cov=app.core.db_roles`): **98% (98 stmts, 2 misses — lines 102, 435)**, exit 0. Line 102 is
+  `dotenv_value`'s no-.env production-container branch; line 435 is the default-privileges
+  runner-role branch exercised only via the bootstrap script (not the app tiers). Both are
+  environmental branches, not dead logic. The honest correction (base had 2 misses where my
+  review 15 said 1) is accepted — the figure is unchanged and no gate was diluted.
+- **(d) gitleaks — verified stronger than inspection.** I ran
+  `gitleaks detect --source . --redact --log-opts 50236b4..HEAD`: **6 commits scanned, no leaks
+  found, exit 0**. I also inspected every remediation hunk personally: the .env.example and
+  docker-compose edits are comment-only and keep the `${VAR:?…}` env-placeholder pattern; no
+  literal credential appears anywhere in the range. The claim holds.
+
+## Regressions (my runs, echoed exit codes)
+
+| Check | Result | Exit |
+|---|---|---|
+| role unit (`test_db_roles_sql.py`) | 27 passed | 0 |
+| role integration (`test_db_roles.py`, stack 15432) | 13 passed | 0 |
+| full unit tier (`-m "not integration"`) | 166 passed, 621 deselected | 0 |
+| full integration tier (`-m integration`, stack 15432) | **621 passed** in 123.72s | 0 |
+| ruff `--no-cache app scripts tests` | All checks passed | 0 |
+| mypy (app) | Success, 83 source files | 0 |
+| bandit (`-r app`) | no findings (pre-existing warning lines only) | 0 |
+| gitleaks (remediation range) | no leaks | 0 |
+| db_roles.py coverage | 98% (misses 102, 435) | 0 |
+
+The fresh-DB migration path is additionally covered by the integration tier itself (every module
+DB is recreated and migrated as owner by the `fresh_database` fixture — 621 tests green — which is
+exactly the 0025 superuser path), plus my throwaway-container chain.
+
+## FINAL VERDICT — P9-03: **ACCEPT**
+
+- **F-03-01: CLOSED.** Red reproduced my exact crash class at 91e2b32; the shared-helper fix is
+  verified by read, by the suites, and by my own fresh-container serial repro (chain + bootstrap +
+  round-trip, all exit 0, sequence link intact, owners follow).
+- **F-03-02: CLOSED.** Red honest at 50437ec; revoke + idempotent heal verified with teeth
+  (simulated pre-fix grant healed; fresh-DB no-op path clean); permission matrix independently
+  spot-checked — worker CREATE → 42501, DEFINER path still creates real partitions as cti_migrate,
+  api unchanged, no role gained attrs; idempotency + password-non-reset proven with the
+  rotated-password pattern.
+- **No open Critical or Major findings — nothing blocks DONE on the QA side.** Stated plainly.
+- **For the PM gate (weigh, not QA-blocking):** (1) ratify the F-03-02 hardening deviation —
+  worker schema-CREATE revoked is stricter than the accepted "no DROP" wording; it is recorded as
+  deliberate in commit messages/TASKS/TEST_RESULTS and I endorse it on the empirical evidence;
+  (2) KI-027 is an open operational caveat (bootstrap-against-shared-cluster pollution) with a
+  cleanup recipe — fine to carry; (3) the bootstrap summary's pre-filter over-report (item a) is
+  cosmetic and deliberately left — fine to carry, fix-if-touched.
+- My earlier REJECT stands as recorded; this section supersedes it. The review-15 conditions for
+  flipping ("F-03-01 fixed red→green + suites re-run green") are met and independently verified.
