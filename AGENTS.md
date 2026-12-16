@@ -8,16 +8,17 @@ Read this file before doing any work in this repository. All agents follow it.
 
 ## 1. Execution policy (non-negotiable)
 
-- **Subagents enabled (user directive, 2026-12-14 — supersedes the 2026-12-01 no-subagents
-  directive, see ADR-027).** Role agents under `.opencode/agents/` may be dispatched for
-  implementation, QA/security review and PM acceptance; QA/PM reviews are therefore genuinely
-  independent again (a reviewer must never review the code its own session produced). The original
-  blocker — the local model serving one query at a time — is mitigated by a request queue the user
-  introduced on 2026-12-14, so concurrent dispatch is now acceptable. Prudence still favours one
-  subagent at a time when tasks share test infrastructure (databases, coverage artifacts) or when
-  one task's output feeds another. Skills are loaded into the primary session and applied directly.
-  Tasks completed under the old model remain recorded honestly as self-reviewed; new work records
-  who did what.
+- **Subagents enabled — SEQUENTIAL by default (user directives 2026-12-14 + 2026-12-16, see
+  ADR-027).** Role agents under `.opencode/agents/` may be dispatched for implementation,
+  QA/security review and PM acceptance; QA/PM reviews are genuinely independent (a reviewer must
+  never review the code its own session produced). DISPATCH CONSTRAINT (2026-12-16): keep
+  concurrent LLM sessions minimal — each context switch on the local model is expensive, so run
+  ONE subagent at a time by default (implement → QA → PM acceptance → next task), and batch the
+  short QA/PM gate sessions per wave rather than per task where tasks are independent. Parallel
+  dispatch only with explicit user approval, or to let already-in-flight sessions finish without
+  wasting their work. Skills are loaded into the primary session and applied directly. Tasks
+  completed under older models remain recorded honestly (self-reviewed where applicable); new
+  work records who did what.
 - **One tool call per message, always.** Never batch parallel tool calls — concurrent dispatch
   has been observed as concurrent LM Studio load. Sequential single calls only (this includes
   subagent dispatch). Consolidate deterministic work into one larger shell command rather than
