@@ -1,0 +1,78 @@
+# Production overlay — ADR-028 decision 1 (P9-02). Adds the Caddy TLS edge and production
+# env on top of the base stack, which stays UNCHANGED by default:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#   scripts/proxy-smoke.sh          # verification (asserts everything below)
+#
+# This file only ADDS:
+#   - the `proxy` service (Caddy, digest-pinned) — the ONLY public surface of the deployment
+#     (host ports 80/443 by default; override PROXY_HTTP_PORT / PROXY_HTTPS_PORT);
+#   - production-only env on api/worker (ENVIRONMENT=production, CORS_ORIGINS,
+#     TRUSTED_PROXY_HOPS).
+# api/postgres/redis keep their 127.0.0.1 host bindings from the base file (host-local
+# access; NOT the public path). The proxy reaches the api over the compose network
+# (http://api:8000) — no host hop.
+#
+# DEPLOY-TIME INPUTS (ADR-028): set PROXY_SITE_ADDRESS to the real domain and point DNS at
+# this host — Caddy then automates Let's Encrypt over the published 80/443. The default
+# `localhost` uses Caddy's internal CA (offline verification only).
+
+services:
+  api:
+    environment:
+      # Production overlay => production app mode: Secure cookies (auth.py), no dev
+      # affordances. Hardcoded on purpose — running base+overlay IS the production
+      # configuration; the base .env's ENVIRONMENT stays authoritative for the base stack.
+      ENVIRONMENT: production
+      # Strict allow-list only — the app rejects wildcards under credential mode (ADR-009).
+      # Set in .env, e.g. CORS_ORIGINS=["https://cti.example.com"]. Default [] = CORS
+      # disabled (must stay valid JSON for pydantic-settings — never an empty string).
+      CORS_ORIGINS: ${CORS_ORIGINS:-[]}
+      # KI-007: exactly the proxy hops the operator owns — one (Caddy) by default. The
+      # refresh limiter then keys on the rightmost XFF entry Caddy sets; forged entries
+      # left of the edge are ignored. NEVER raise unless every added hop is genuinely yours.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+
+  worker:
+    environment:
+      ENVIRONMENT: production
+
+  proxy:
+    # tag: caddy:2-alpine (v2.11.9, resolved 2026-12-16) — pinned by digest.
+    # NOTE: the upstream image ships root-only (no non-root user, /data root-owned);
+    # running it non-root would need an init-chown workaround. Accepted trade-off for the
+    # MVP edge — recorded for QA; container is single-purpose and Docker-sandboxed.
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    environment:
+      # Deploy-time input: the real domain for production (DNS must point here for
+      # Let's Encrypt). Default localhost => Caddy internal CA, works offline.
+      PROXY_SITE_ADDRESS: ${PROXY_SITE_ADDRESS:-localhost}
+    ports:
+      # The ONLY public ports in the deployment (ADR-028 decision 1). Port 80 serves the
+      # automatic HTTP->HTTPS redirect and ACME HTTP-01 challenges; 443 serves TLS traffic
+      # (and ACME TLS-ALPN).
+      - "${PROXY_HTTP_PORT:-80}:80"
+      - "${PROXY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Caddy state: internal-CA / ACME account keys + certificates. Named volumes survive
+      # `docker compose down` (WITHOUT -v); losing them forces certificate re-issuance
+      # (ACME rate limits apply to real domains), so never `down -v` a production host.
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      # Caddy's admin API listens on localhost:2019 INSIDE the container only (never
+      # published) — a 200 from /config/ proves the Caddy process is alive and serving.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+volumes:
+  caddy-data:
+  caddy-config:

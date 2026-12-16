@@ -1,0 +1,26 @@
+# Production TLS edge — ADR-028 decision 1 (P9-02). Mounted read-only into the Caddy
+# container by docker-compose.prod.yml.
+#
+# SITE ADDRESS is a deploy-time input: PROXY_SITE_ADDRESS (env, default `localhost`).
+#   - `localhost`: Caddy's built-in CA issues the certificate automatically — works fully
+#     offline; this is the configuration scripts/proxy-smoke.sh verifies.
+#   - production: set PROXY_SITE_ADDRESS to the real domain (DNS A/AAAA records must point
+#     at this host); Caddy obtains and renews Let's Encrypt certificates automatically over
+#     the published 80/443 ports. An IP-only launch needs a different TLS story (ADR-028
+#     deploy-time prerequisites).
+#
+# HSTS is set HERE (the edge owns TLS policy): one year, includeSubDomains. `preload` is
+# deliberately NOT set — submission to browser preload lists is a one-way commitment.
+# The app's own security headers (X-Content-Type-Options, X-Frame-Options, Referrer-Policy —
+# SecurityHeadersMiddleware, P7-01) pass through the proxy untouched; the smoke script
+# asserts they survive the hop.
+
+{$PROXY_SITE_ADDRESS:localhost} {
+	# The API is reachable only on the compose network (http://api:8000). Caddy's
+	# reverse_proxy sets X-Forwarded-For/Proto/Host for the upstream — the app's KI-007
+	# rate-limit keying (TRUSTED_PROXY_HOPS=1 in the prod overlay) trusts the rightmost
+	# XFF entry, i.e. exactly what Caddy reports.
+	reverse_proxy api:8000
+
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}

@@ -150,11 +150,13 @@ check_header "Referrer-Policy" "no-referrer"         # app SecurityHeadersMiddle
 
 # --- 6. only the proxy binds public ports ---------------------------------------------------------
 # Host bindings of each service's container. Loopback-only = 127.0.0.1 / ::1 / localhost.
+# NOTE: `{{if $cs}}` skips EXPOSEd-but-unpublished entries (docker reports them with a null
+# binding list — e.g. the backend image EXPOSEs 8000; that is NOT a host port binding).
 bindings_of() { # <service> -> "<containerport> <HostIp>:<HostPort> ..." lines
   local cid
   cid=$($COMPOSE ps -q "$1")
   [ -n "$cid" ] || return 0
-  docker inspect --format '{{range $p, $cs := .NetworkSettings.Ports}}{{$p}} {{range $cs}}{{.HostIp}}:{{.HostPort}} {{end}}{{"\n"}}{{end}}' "$cid"
+  docker inspect --format '{{range $p, $cs := .NetworkSettings.Ports}}{{if $cs}}{{$p}} {{range $cs}}{{.HostIp}}:{{.HostPort}} {{end}}{{"\n"}}{{end}}{{end}}' "$cid"
 }
 count_lines() { awk 'NF{c++} END{print c+0}'; }
 
@@ -179,7 +181,7 @@ else
   fail "worker unexpectedly publishes host ports: $(printf '%s\n' "$b" | awk 'NF{printf "%s ", $2}')"
 fi
 
-pb=$(docker inspect --format '{{range $p, $cs := .NetworkSettings.Ports}}{{$p}} {{range $cs}}{{.HostIp}}:{{.HostPort}} {{end}}{{"\n"}}{{end}}' "$PROXY_CID")
+pb=$(docker inspect --format '{{range $p, $cs := .NetworkSettings.Ports}}{{if $cs}}{{$p}} {{range $cs}}{{.HostIp}}:{{.HostPort}} {{end}}{{"\n"}}{{end}}{{end}}' "$PROXY_CID")
 if printf '%s\n' "$pb" | grep -q '^80/tcp ' && printf '%s\n' "$pb" | grep -q '^443/tcp '; then
   pass "proxy binds the public edge ports: $(printf '%s\n' "$pb" | awk 'NF{printf "%s ", $2}')"
 else
