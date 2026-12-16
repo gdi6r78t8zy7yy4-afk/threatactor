@@ -11,7 +11,7 @@ TEST_PG_PORT   := $(or $(TEST_PG_PORT),15432)
 TEST_REDIS_PORT := $(or $(TEST_REDIS_PORT),16379)
 
 .DEFAULT_GOAL := help
-.PHONY: help api worker frontend migrate seed-demo lint typecheck test test-unit test-integration \
+.PHONY: help api worker frontend migrate seed-demo prod-up prod-down proxy-smoke lint typecheck test test-unit test-integration \
         authz-matrix alembic-fresh worker-smoke security coverage-gate ci ci-down clean-cov help
 
 help: ## List targets
@@ -35,6 +35,17 @@ seed-demo: ## Seed fictional demo data into the dev-stack DB (refuses ENVIRONMEN
 	DEMO_PASSWORD="$${DEMO_PASSWORD:-$$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')}"; \
 	echo "demo password (one-time, not stored anywhere): $$DEMO_PASSWORD" >&2; \
 	export DEMO_PASSWORD; $(COMPOSE) exec -T -e DEMO_PASSWORD api python scripts/seed_demo.py
+
+# --- production overlay (P9-02 / ADR-028) ---------------------------------------
+
+prod-up: ## Start the production TLS edge (base + prod overlay; deploy-time inputs live in .env)
+	$(COMPOSE) -f docker-compose.prod.yml up -d --wait
+
+prod-down: ## Stop the production overlay (NEVER add -v on a prod host — ACME/CA state lives in named volumes)
+	$(COMPOSE) -f docker-compose.prod.yml down
+
+proxy-smoke: ## Verify the TLS edge (redirect, TLS+headers, public-ports-only, KI-007 keying)
+	scripts/proxy-smoke.sh
 
 # --- gates (order mirrors ci.yml; each blocks on failure) ---------------------
 
