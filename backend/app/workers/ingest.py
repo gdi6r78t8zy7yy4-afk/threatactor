@@ -22,6 +22,16 @@ scripts/ops-status.sh as the ingest-status signal. A cron that stops firing ages
 file past the freshness window and the signal FAILs (dead-cron semantics, same as the
 backup legs). A status-write failure warns loudly but never kills the loop (F-08
 lesson); the monitoring hook alerts on the missing/stale file either way.
+
+Timeout layering (F-18-02): RUN_TIMEOUT_SECONDS is the INTERNAL wait deadline — when
+it passes, non-terminal legs are reported TIMEOUT and the firing publishes ok=false.
+Both ingest crons are registered with timeout=INGEST_CRON_TIMEOUT_SECONDS (=
+RUN_TIMEOUT_SECONDS + margin), because arq otherwise kills a firing at its default
+job_timeout (300s, arq worker.py:204) MID-WAIT, before any status publish. With the
+cron timeout strictly above the internal deadline, the internal deadline is the
+reachable, observable failure path and arq's kill is the far-out safety net — a
+firing killed at that layer still publishes ok=false (the jobs' CancelledError
+handler) instead of dying silently.
 """
 
 from __future__ import annotations
@@ -64,6 +74,24 @@ ATTACK_CRON_MINUTE = 30
 #: + backoff ≈ minutes worst case); bounds the cron job's worker-slot occupancy.
 RUN_TIMEOUT_SECONDS = 900
 POLL_INTERVAL_SECONDS = 5.0
+
+#: F-18-02 — worker-level job timeout for both ingest crons (WorkerSettings
+#: registers timeout=INGEST_CRON_TIMEOUT_SECONDS). arq kills a job at its EFFECTIVE
+#: timeout: CronJob.timeout_s when set, else the Worker's job_timeout (default 300s,
+#: arq worker.py:204) — and cron() defaults timeout=None (arq cron.py:142). Without
+#: an explicit timeout, a firing running past 300s is cancelled MID-WAIT, before the
+#: internal deadline can publish its TIMEOUT(ok=false) status. With the cron timeout
+#: STRICTLY above RUN_TIMEOUT_SECONDS, the internal deadline is the reachable,
+#: observable failure path and arq's kill is the far-out safety net — a firing
+#: killed at that layer still publishes ok=false (the jobs' CancelledError
+#: handler) instead of dying silently. The margin covers the legs' tail work
+#: (enqueue, TAXII leg, ATT&CK snapshot, status publish) outside the wait loop.
+INGEST_CRON_TIMEOUT_MARGIN_SECONDS = 300
+INGEST_CRON_TIMEOUT_SECONDS = RUN_TIMEOUT_SECONDS + INGEST_CRON_TIMEOUT_MARGIN_SECONDS
+
+#: Published when arq kills a firing at the worker-level job timeout (F-18-02):
+#: the internal deadline never got to record terminal outcomes for that firing.
+KILLED_TOKEN = "KILLED(arq job timeout exceeded - firing cancelled mid-wait)"
 
 #: Detail bound — mirrors scheduled-backup.sh json_safe (300 chars, printable ASCII).
 STATUS_DETAIL_MAX_CHARS = 300
@@ -411,6 +439,14 @@ async def scheduled_ingest(ctx: object | None) -> str:
         )
         _publish_status(settings, ok, detail)
         return "scheduled-ingest:ok" if ok else "scheduled-ingest:failed"
+    except asyncio.CancelledError:
+        # F-18-02: arq killed this firing at the worker-level job timeout (only
+        # reachable past INGEST_CRON_TIMEOUT_SECONDS — the internal deadline
+        # normally fires first and publishes TIMEOUT). Publish an observable
+        # failure instead of dying silently: without this, the status file keeps
+        # the PREVIOUS firing's ok=true and serves PASS for up to 48h.
+        _publish_status(settings, False, f"daily: {KILLED_TOKEN}")
+        raise
     finally:
         await engine.dispose()
         if owns_queue:
@@ -466,6 +502,11 @@ async def scheduled_ingest_attack(ctx: object | None) -> str:
         )
         _publish_status(settings, ok, detail)
         return "scheduled-ingest-attack:ok" if ok else "scheduled-ingest-attack:failed"
+    except asyncio.CancelledError:
+        # F-18-02: see scheduled_ingest — an arq-killed firing must surface
+        # ok=false, never die silently behind the previous firing's ok=true.
+        _publish_status(settings, False, f"weekly: {KILLED_TOKEN}")
+        raise
     finally:
         await engine.dispose()
         if owns_queue:

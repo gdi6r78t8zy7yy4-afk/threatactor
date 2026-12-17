@@ -17,6 +17,7 @@ from app.workers.ingest import (
     ATTACK_CRON_HOUR,
     ATTACK_CRON_MINUTE,
     ATTACK_CRON_WEEKDAY,
+    INGEST_CRON_TIMEOUT_SECONDS,
     scheduled_ingest,
     scheduled_ingest_attack,
 )
@@ -51,14 +52,30 @@ class WorkerSettings:
     # the INGEST_HOUR/INGEST_MINUTE knobs (default 04:00 UTC, after partition
     # maintenance). The weekly ATT&CK schedule is a module constant — cadence changes
     # are ADR-level, like the ADR-015 version pin.
+    #
+    # F-18-02: both ingest crons set timeout=INGEST_CRON_TIMEOUT_SECONDS explicitly.
+    # cron() defaults timeout=None, which falls back to arq's Worker.job_timeout
+    # (default 300s, arq worker.py:204) — BELOW the jobs' internal wait deadline
+    # RUN_TIMEOUT_SECONDS (900s). Without an explicit timeout, a firing running past
+    # 300s is cancelled MID-WAIT by arq, before the internal deadline can publish its
+    # TIMEOUT(ok=false) status (the TIMEOUT token would be production-dead code, and a
+    # slow firing would leave the previous day's ok=true file serving PASS for up to
+    # 48h). The unit pin test_ingest_cron_timeouts_exceed_internal_deadline guards the
+    # relationship. (maintain_partitions is fast and needs no explicit timeout.)
     cron_jobs = [
         cron(maintain_partitions, hour=3, minute=15),
-        cron(scheduled_ingest, hour=settings.ingest_hour, minute=settings.ingest_minute),
+        cron(
+            scheduled_ingest,
+            hour=settings.ingest_hour,
+            minute=settings.ingest_minute,
+            timeout=INGEST_CRON_TIMEOUT_SECONDS,
+        ),
         cron(
             scheduled_ingest_attack,
             weekday=ATTACK_CRON_WEEKDAY,
             hour=ATTACK_CRON_HOUR,
             minute=ATTACK_CRON_MINUTE,
+            timeout=INGEST_CRON_TIMEOUT_SECONDS,
         ),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
