@@ -316,7 +316,26 @@ production S3 URL), `OFFHOST_S3_ACCESS_KEY`/`OFFHOST_S3_SECRET_KEY` (path-style:
 
 **Monitor:** `/dumps/last-copy-status.json` `{ok, ts, detail}` — sibling of the drill status
 file (P8-08 semantics untouched). `ok=true` strictly means a real restic backup succeeded;
-alert unless ok AND fresh (same hook pattern as the drill status).
+alert unless ok AND fresh. Copy-pasteable hook (mirrors the drill hook above — wire BOTH to
+whatever scheduling you run; F-04-02):
+
+```bash
+s=$(docker volume inspect threatactors_backup-dumps --format '{{.Mountpoint}}' 2>/dev/null \
+      | xargs -I{} cat {}/last-copy-status.json 2>/dev/null) \
+  || { echo "ALERT: no off-host copy status — offhost profile down or never ran"; exit 1; }
+printf %s "$s" | grep -q '"ok": true' || { echo "ALERT: last off-host copy NOT ok — $s"; exit 1; }
+ts=$(printf %s "$s" | sed -n "s/.*\"ts\": \"\([^\"]*\)\".*/\1/p")
+cutoff=$(date -u -d "@$(( $(date +%s) - 172800 ))" +%Y-%m-%dT%H:%M:%SZ)   # 48h — tune to 2× your interval
+if [ "$ts" \< "$cutoff" ]; then echo "ALERT: last off-host copy stale (ts=$ts)"; exit 1; fi
+echo "off-host copy OK (ts=$ts)"
+```
+
+**Stale-lock recovery (F-04-03):** a killed mid-backup run can leave a restic lock in the
+repository; the replicator then reports ok=false with a lock error in `detail` (the last good
+copy stays intact — the failure mode is safe). Recovery:
+`docker compose --profile offhost run --rm offhost restic unlock` (uses the repo env from the
+service), then let the next interval retry (or run the replicator manually). Never delete the
+repo or re-init to "fix" a lock — that orphans snapshots.
 
 **Restore-from-S3 procedure (the acceptance proof, pinned by
 `test_restore_from_s3_produces_a_restorable_platform_database`):**
