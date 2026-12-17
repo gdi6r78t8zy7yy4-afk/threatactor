@@ -45,6 +45,10 @@ SCRIPT = REPO_ROOT / "scripts" / "ops-status.sh"
 SIGNALS = (
     "drill-status",
     "copy-status",
+    # P9-07 (additive): the scheduled-ingestion leg — the worker's arq cron jobs write
+    # last-ingest-status.json into the ingest-status volume; the script reads it with the
+    # same freshness/anchored-ok discipline as the backup legs.
+    "ingest-status",
     "disk-headroom",
     "cert-expiry",
     "worker-heartbeat",
@@ -53,6 +57,7 @@ SIGNALS = (
 VERDICT_RE = re.compile(r"^(?P<signal>[a-z-]+) (?P<verdict>PASS|WARN|FAIL) (?P<detail>.*)$")
 DRILL_FILE = "last-drill-status.json"
 COPY_FILE = "last-copy-status.json"
+INGEST_FILE = "last-ingest-status.json"
 
 
 # --------------------------------------------------------------------------- stub harness
@@ -916,3 +921,209 @@ def test_script_does_not_leak_secrets_or_passwords(
     # The heartbeat command itself is issued without -a/--pass flags (source-level pin).
     source = SCRIPT.read_text()
     assert "redis-cli -a" not in source and "redis-cli --pass" not in source
+
+
+# --------------------------------------------------------------------------- P9-07 ingest-status signal
+# ADDITIVE signal for the scheduled-ingestion crons (ADR-028 decision 5 / P9-07): the
+# worker's arq ingest jobs write last-ingest-status.json {ok, ts, detail} into the
+# ingest-status volume; the script reads it with the SAME freshness + anchored-ok
+# discipline as the backup legs.
+#   ok+fresh ⇒ PASS · ok=false ⇒ FAIL · stale beyond the window ⇒ FAIL (this is the
+#   DEAD-CRON case: a cron that stops firing leaves a file that goes stale) ·
+#   absent ⇒ WARN "not configured/running" (opt-in-absent is healthy-by-posture, the
+#   drill/copy convention).
+# Assertion discipline (ddd15fa / UTC-08 flake class): every assertion about a
+# producer-detail token is scoped to the ingest-status VERDICT LINE — whole-stdout
+# substring checks collide with the UTC hour inside the header timestamp.
+
+
+def _verdict_line(output: str, signal: str) -> str:
+    return next((ln for ln in output.splitlines() if ln.startswith(signal)), "")
+
+
+def _write_ingest_file(
+    status_dir: Path, ok: bool, age_seconds: float, detail: str = "daily legs ok"
+) -> None:
+    (status_dir / INGEST_FILE).write_text(_status_line(ok, age_seconds, detail))
+
+
+def test_ingest_ok_fresh_is_pass(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "capture verified"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 120, "copy is up to date"))
+    _write_ingest_file(status_dir, True, 30, "daily: cisa_kev=ok(12) taxii=off")
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["ingest-status"] == "PASS"
+    line = _verdict_line(proc.stdout, "ingest-status")
+    assert "last ingest ok" in line, line
+
+
+def test_ingest_ok_false_is_fail_with_scoped_detail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # A failed ingestion leg FAILS the daily-check signal and surfaces the producer
+    # detail — scoped to the verdict line (the ddd15fa discipline).
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "capture verified"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "up to date"))
+    _write_ingest_file(
+        status_dir, False, 30, "daily: cisa_kev=FAILED(RuntimeError: boom) taxii=off"
+    )
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["ingest-status"] == "FAIL"
+    line = _verdict_line(proc.stdout, "ingest-status")
+    assert "cisa_kev=FAILED" in line, line
+    assert "boom" in line, line
+    assert "last ingest ok" not in line, line
+    # Legs are independent: the backup legs keep their own verdicts.
+    assert verdicts["drill-status"] == "PASS"
+    assert verdicts["copy-status"] == "PASS"
+
+
+def test_ingest_stale_is_fail_dead_cron_semantics(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # THE dead-cron contract: a cron that stops firing leaves a status file whose ts
+    # ages past the freshness window — the signal must FAIL, exactly like the backup
+    # legs (72h old vs the default 48h window).
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "capture verified"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "up to date"))
+    _write_ingest_file(status_dir, True, 72 * 3600, "daily legs ok")
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["ingest-status"] == "FAIL"
+    line = _verdict_line(proc.stdout, "ingest-status")
+    assert "stale" in line, line
+    assert _verdicts(proc.stdout)["drill-status"] == "PASS"  # legs independent
+
+
+def test_ingest_absent_is_warn_opt_in_posture(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # No ingest file (INGEST_ENABLED=false, or the stack predates P9-07): WARN, never
+    # FAIL — opt-in-absent is healthy-by-posture, the drill/copy convention.
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "capture verified"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "up to date"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["ingest-status"] == "WARN"
+    line = _verdict_line(proc.stdout, "ingest-status")
+    assert "not configured/running" in line, line
+
+
+def test_ingest_malformed_is_fail_and_all_signals_still_report(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / INGEST_FILE).write_text("not json at all")
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["ingest-status"] == "FAIL"
+    assert len(verdicts) == len(SIGNALS), f"all seven signals must still report: {verdicts}"
+
+
+def test_ingest_read_via_compose_run_fallback(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # Docker Desktop posture: no OPS_STATUS_DIR and no host-readable mountpoint — the
+    # ingest leg must fall back to the one-off container read (the worker service, the
+    # stack's always-on writer) with the same verdict logic as the direct read.
+    env = {
+        **_healthy_env(tmp_path),
+        "OPS_API_BASE": health_base,
+        "STUB_MOUNTPOINT": "/nonexistent-mac-style-mountpoint",
+        "STUB_RUN_MODE": "ok",
+        "STUB_RUN_CONTENT": _status_line(True, 60, "daily legs ok").rstrip("\n"),
+    }
+    proc = _run(stub_bin, None, env_extra=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["ingest-status"] == "PASS"
+
+    # Genuinely absent in the container (exit 42) ⇒ WARN, never FAIL.
+    proc = _run(stub_bin, None, env_extra={**env, "STUB_RUN_MODE": "missing"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["ingest-status"] == "WARN"
+
+
+def test_ingest_compose_run_directory_entry_is_fail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # QA-17 F-05-04(1) discipline applies to the ingest leg too: a DIRECTORY where the
+    # status file should be is a read error (FAIL), never the benign opt-in-absent WARN.
+    env = {
+        **_healthy_env(tmp_path),
+        "OPS_API_BASE": health_base,
+        "STUB_MOUNTPOINT": "/nonexistent-mac-style-mountpoint",
+        "STUB_RUN_MODE": "dir",  # stub exit 43 = directory-where-file-should-be
+    }
+    proc = _run(stub_bin, None, env_extra=env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["ingest-status"] == "FAIL", proc.stdout
+    assert verdicts["drill-status"] == "FAIL"  # legs independent — both harden the same
+
+
+def test_ingest_read_path_source_pins() -> None:
+    # Source-level pins for the read-path alignment the task brief asks QA to
+    # scrutinise: the volume name, the worker container path and the fallback vehicle
+    # must match docker-compose.yml (ingest-status volume at /ingest-status on the
+    # worker) — a drift here silently turns every live read into a WARN/FAIL.
+    source = SCRIPT.read_text()
+    assert "threatactors_ingest-status" in source, (
+        "the ingest volume default must match compose project name + volume"
+    )
+    assert "compose run --rm --no-deps worker" in source, (
+        "the Docker Desktop fallback must read through the worker service (the writer)"
+    )
+    assert "/ingest-status/$name" in source, "the in-container path must match the mount"
+    assert "elif [ -d /ingest-status/$name ]; then exit 43" in source, (
+        "the fallback read must distinguish a directory from an absent file (F-05-04)"
+    )
