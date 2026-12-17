@@ -98,7 +98,7 @@ INGEST_CRON_TIMEOUT_SECONDS = RUN_TIMEOUT_SECONDS + INGEST_CRON_TIMEOUT_MARGIN_S
 
 #: Published when arq kills a firing at the worker-level job timeout (F-18-02):
 #: the internal deadline never got to record terminal outcomes for that firing.
-KILLED_TOKEN = "KILLED(arq job timeout exceeded - firing cancelled mid-wait)"
+KILLED_MARKER = "KILLED(arq job timeout exceeded - firing cancelled mid-wait)"
 
 #: Detail bound — mirrors scheduled-backup.sh json_safe (300 chars, printable ASCII).
 STATUS_DETAIL_MAX_CHARS = 300
@@ -452,7 +452,7 @@ async def scheduled_ingest(ctx: object | None) -> str:
         # normally fires first and publishes TIMEOUT). Publish an observable
         # failure instead of dying silently: without this, the status file keeps
         # the PREVIOUS firing's ok=true and serves PASS for up to 48h.
-        _publish_status(settings, False, f"daily: {KILLED_TOKEN}")
+        _publish_status(settings, False, f"daily: {KILLED_MARKER}")
         raise
     finally:
         await engine.dispose()
@@ -512,7 +512,7 @@ async def scheduled_ingest_attack(ctx: object | None) -> str:
     except asyncio.CancelledError:
         # F-18-02: see scheduled_ingest — an arq-killed firing must surface
         # ok=false, never die silently behind the previous firing's ok=true.
-        _publish_status(settings, False, f"weekly: {KILLED_TOKEN}")
+        _publish_status(settings, False, f"weekly: {KILLED_MARKER}")
         raise
     finally:
         await engine.dispose()
