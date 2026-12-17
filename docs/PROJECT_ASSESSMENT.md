@@ -2,6 +2,10 @@
 
 Date: 2026-11-29 · Assessor: Orchestrator (Phase 0)
 
+> **Point-in-time note (2026-12-17):** this is the Phase 0 assessment of the (then empty)
+> repository, kept as a historical record. Current state lives in `docs/ROADMAP.md`,
+> `docs/TASKS.md` and `docs/HANDOVER.md`.
+
 ## 1. Nature of engagement
 
 Greenfield build. The project directory `threatactors/` was empty at assessment time; no

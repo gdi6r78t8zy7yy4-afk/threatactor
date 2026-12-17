@@ -1,8 +1,10 @@
-# Handover — PROJECT COMPLETE: Phases 0–8 delivered (2026-12-14)
+# Handover — Phases 0–8 delivered; Phase 9 (production go-live prep) IN PROGRESS (2026-12-17)
 
 Supersedes nothing; earlier phase evidence lives in `docs/TASKS.md` History and
 `docs/TEST_RESULTS.md`. Phase 0–P8-07 reviews/acceptances are self-reviewed per ADR-013;
-P8-08 and P8-09 ran through the restored independent pipeline per ADR-027.
+P8-08 onward (including the P9-03 and P9-05-wave remediation arcs) ran through the restored
+independent pipeline per ADR-027. The Phase 9 close-out handover note will be appended at
+phase completion per AGENTS.md §8 — this is an interim state update.
 
 ## Where we are
 
@@ -17,6 +19,7 @@ P8-08 and P8-09 ran through the restored independent pipeline per ADR-027.
 | 6 — Reporting | DONE — report domain/lifecycle w/ publish freeze, reference integrity, TLP export boundary (ADR-024 suite), md/json/docx/pdf export on shared block model (ADR-025), reports list + builder UI |
 | 7 — Hardening | DONE — authz matrix audit + security probes (P7-01), perf indexes + docs/PERFORMANCE.md (P7-02), restore drill w/ checksum verification (P7-03), clean-clone deploy verification + demo seeder + image migration-asset fix (P7-04), final acceptance + KI triage + backup sidecar (P7-05) |
 | 8 — KI remediation + execution-model transition | DONE (2026-12-14) — all 9 KI-remediation tasks closed (partition maintenance, updated_at trigger, connect-time SSRF gate, trusted-proxy rate limiting, no-committed-secrets, refresh resilience, queued connector execution, backup restore-drill automation, coverage greenlet config); ADR-027 re-enabled subagents and restored independent QA/PM gates — proven on P8-08 (first independent REJECT → red-first remediation → re-review ACCEPT → PM ACCEPT) |
+| 9 — Production go-live prep | IN PROGRESS (2026-12-17) — 6 of 8 tasks PM-accepted (P9-01 target architecture/ADR-028, P9-02 TLS edge, P9-03 DB roles, P9-04 off-host backup, P9-05+05b ops dashboard + widget, P9-06 provisioning CLI); P9-07 daily ingestion in QA; P9-09 follow-ups + P9-08 rehearsal/go-no-go queued |
 
 ## Phase 8 close-out & operating notes (2026-12-14) — supersedes the P7 residual/follow-up lists below
 
@@ -49,6 +52,39 @@ Backend: 699 tests (98 unit + 601 integration, incl. the 12-test backup-sidecar 
 ### Standing caveats for future maintainers
 
 P8-08/P8-09 carry independent QA + PM acceptance (ADR-027); everything earlier (P0–P8-07) was self-reviewed per ADR-013 — treat those "DONE"s as "implemented + verified by the same agent" and re-verify anything load-bearing before trusting it operationally. Analytical integrity rules (AGENTS.md §5) apply to any new features: provenance, TLP preservation, no auto-attribution from shared infra alone.
+
+## Phase 9 status (interim — 2026-12-17) — supersedes the Phase 8 follow-up items it consumes
+
+Phase 9 (production go-live prep, ADR-028) is in flight. Delivered and PM-accepted so far:
+**P9-01** target architecture (ADR-028, seven decisions) · **P9-02** TLS edge (Caddy overlay,
+digest-pinned, rate-limit keying preserved) · **P9-03** least-privilege DB roles
+(cti_api/cti_worker/cti_migrate — **closes the KI-003 note**) + secrets hardening ·
+**P9-04** off-host backup (restic → S3-compatible; restore-from-S3 proven end-to-end;
+**closes the KI-020 off-host leg**; folds KI-021) · **P9-05+05b** ops dashboard
+(`ops-status.sh` seven-signal summary) + admin backup-status widget · **P9-06** user-
+provisioning CLI (the production user path). **P9-07** (daily scheduled ingestion, arq crons)
+is delivered and orchestrator-verified, in QA. Queue: **P9-09** (four accumulated Minor
+follow-ups: F-06-03 seed-guard normalization, F-02-02 HSTS-value assertion, F-04-01 copy-time
+checksum-gate pin, F-04-04 keep-test strengthening — all required before P9-08) → **P9-08**
+(production rehearsal + go/no-go) → final full-chain `make ci` + push.
+
+**Phase 8 follow-ups consumed:** "off-host backup copies + alert wiring (KI-020 residual)" —
+off-host leg CLOSED (P9-04); alert wiring remains operator duty (ADR-028 d4 conscious launch
+posture, revisit trigger = multi-operator/SLA/incident). "Per-service DB roles (KI-003
+wontfix revisit)" — DELIVERED (P9-03). "KI-021 one-liner" — FOLDED (P9-04, red-first).
+"MapLibre geo revisit" — still open (Phase 5/7 carry-over, unchanged).
+
+**Health (as of P9-07 delivery):** backend unit 217 + integration 665 passed; frontend 94
+vitest (logic coverage ~96%); authz matrix 323; ruff/mypy(86)/bandit/oxlint/tsc/gitleaks
+clean. Three independent-gate arcs now in project history (P8-08, P9-03, P9-05 wave) — each
+an independent QA REJECT with reproduced findings → red-first remediation → scoped re-review
+ACCEPT → PM acceptance; the gates keep earning their keep (P9-05's QA caught a Major the
+implementer's own header promised but missed; the P9-05 PM gate caught a time-dependent test
+flake no prior gate hit).
+
+**Standing operational item:** dev host Docker data volume 93% full — `ops-status` correctly
+FAILs it; prune before backup-sidecar or ingestion workloads land (the tooling works as
+designed; do not "fix" it to accommodate the host).
 
 ## Phase 5 backend close-out (P5-01..P5-04)
 

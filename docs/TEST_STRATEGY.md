@@ -38,11 +38,13 @@ Hooks/components incl. loading/error/empty and permission-denied states · pure-
 Playwright smoke per phase: login → key view renders real seeded data; graph shows truncation banner when fed capped fixture.
 
 ### Security (CI-blocking)
-ruff + mypy + bandit + pip-audit · eslint + tsc + npm audit · secrets scan on diff · authz matrix suite · SSRF refusal tests · TLP export-boundary suite (Phase 6): report at level X provably excludes higher markings.
+ruff + mypy + bandit + pip-audit · oxlint + tsc + npm audit · secrets scan on diff (gitleaks) · authz matrix suite · SSRF refusal tests · TLP export-boundary suite (Phase 6): report at level X provably excludes higher markings.
 
 ## CI gates (blocking)
-lint → typecheck → unit → integration (Postgres+Redis services) → security scans → coverage floor:
-**services/ and connectors/ ≥ 85%, overall backend ≥ 75%, frontend logic modules ≥ 80%; any regression from prior main = fail.**
+`make ci` runs, in order: lint → typecheck → unit → worker-smoke → alembic-fresh →
+integration (Postgres+Redis services) → authz-matrix → security scans → coverage-gate →
+ci-down. Coverage floors:
+**services/ and connectors/ ≥ 85%, overall backend ≥ 75%, frontend logic modules ≥ 80%; any regression from prior main = fail** (enforced by `backend/scripts/check_coverage.py`; floors unchanged since P1-07).
 
 ## Environments
 `docker compose -f docker-compose.yml -f docker-compose.test.yml up` for integration tier; ephemeral DB per CI run; fixtures under `backend/tests/fixtures/` (recorded, scrubbed) and `frontend/src/test/fixtures/`.
@@ -52,3 +54,6 @@ Notable runs summarised in `docs/TEST_RESULTS.md` (date · command · counts · 
 
 ## History
 - 2026-11-30 Initial version accepted as Phase 1 entry gate (incorporates R3, R4, R5, R6 findings).
+- 2026-12-17 Gate list synced with the current `make ci` (worker-smoke, alembic-fresh,
+  authz-matrix steps); frontend linter corrected eslint → oxlint; coverage floors verified
+  unchanged against `check_coverage.py` (85/75/80). Strategy layers unchanged.

@@ -1,5 +1,10 @@
 # Performance Audit — P7-02 (2026-12-03)
 
+> **Point-in-time note (2026-12-17):** Phase 7 snapshot. The schema and workload have moved
+> on since (migrations 0022–0026; scheduled ingestion crons, backup sidecar + off-host
+> replication, partition maintenance). Re-run `backend/scripts/perf_explain.py` before any
+> performance-critical production decision at the P9-08 rehearsal.
+
 Method: `backend/scripts/perf_explain.py` creates a scratch database, migrates to the state
 **before** `0021_perf_indexes`, seeds deterministic synthetic data (seed 1337: 500 actors,
 100 campaigns, ~800 actor↔campaign links, 6 000 relationships with one hub actor, 800 CVEs,

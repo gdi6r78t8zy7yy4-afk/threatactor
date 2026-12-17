@@ -2,6 +2,9 @@
 
 Status: **v1.0 Accepted** (2026-11-30) — consolidated from reviews 01–06 (`docs/reviews/`).
 Review findings are folded in below; each major change cites its source review.
+**Addendum (2026-12-17): §10 records the Phase 8/9 architecture changes** (execution model,
+TLS edge, DB roles, backup chain, ops surface, provisioning) per ADR-027/ADR-028 — sections
+1–9 remain the Phase 0–7 baseline, unchanged except where §10 supersedes them.
 
 ## 1. Goals & priorities
 
@@ -106,3 +109,66 @@ lifespan (not sync TestClient) against real Postgres; Redis via test double for 
 Queue: **arq** on Redis (async-native, fits stack) [ADR-010] · Python pinned **3.13** backend (CI matrix later) [ADR-010]
 · Graph queries: default depth 2 / hard max 4, `CYCLE` guard, statement timeout, truncation flag surfaced [R2-C4]
 · ATT&CK pinned v20 at ingestion, re-validate on upgrade [R2].
+
+## 10. Phase 8/9 architecture addendum (2026-12-17)
+
+Supersedes §7's deployment baseline and extends the execution model; decisions recorded in
+ADR-027 (independent pipeline) and ADR-028 (production go-live, seven decisions).
+
+### 10.1 Execution model — queued + scheduled (ADR-027, P8-07; ADR-028 d5, P9-07)
+
+Connector execution runs on the arq queue: manual triggers insert a `queued` collection_run
+row (migration 0024) and enqueue `run_collection`, which the worker adopts through the
+sanctioned runner (advisory-lock dedup). Scheduled work is arq cron on the same worker:
+partition maintenance (P8-08) and daily ingestion (P9-07 — daily KEV/advisories/NVD/EPSS +
+weekly pinned ATT&CK re-ingest with technique-delta detection; MISP/TAXII config-gated).
+Crons enqueue the same `run_collection` path (trigger='scheduled'), so recording + RunsPage
+surfacing are shared. Worker liveness is observable via the arq heartbeat key
+(`arq:queue:health-check`, TTL = interval+1).
+
+### 10.2 TLS edge (ADR-028 d1, P9-02)
+
+Production overlay (`docker-compose.prod.yml`): Caddy (digest-pinned) terminating TLS on
+443/80, ACME state in named volumes, HTTP→HTTPS redirect, security headers (HSTS),
+rate-limiting preserved with trusted-proxy XFF keying (P8-06/KI-007: TRUSTED_PROXY_HOPS
+exactly-N-you-own contract). Dev stack remains 127.0.0.1-only without the edge.
+
+### 10.3 Least-privilege database roles (ADR-028 d6, P9-03 — closes the KI-003 note)
+
+Three roles instead of the owner superuser: `cti_api` (DML only), `cti_worker` (DML, no
+DROP), `cti_migrate` (DDL owner). `make migrate` is two-stage: owner-side role bootstrap
+(`bootstrap_db_roles.py`, idempotent) then alembic **as cti_migrate** via a profile-gated
+one-shot service — migrations never run in the api container. Partition maintenance uses a
+SECURITY DEFINER function owned by cti_migrate (PARTITION OF requires parent ownership);
+search_path pinned, EXECUTE narrowed. Passwords injected per-service (compose `:?`
+fail-by-name); `.env` chmod 600.
+
+### 10.4 Backup chain (ADR-028 d2–d3, P7-05/P8-08/P9-04 — closes the KI-020 off-host leg)
+
+Capture (atomic nightly dumps + sha256 sidecars) → restore drill (checksum-first, scratch-DB
+restore behind a marker identity guard, platform proof, `/dumps/last-drill-status.json`) →
+`.verified` marker → **off-host replication**: encrypted versioned restic copies to
+S3-compatible storage (test target SeaweedFS — MinIO no longer anonymously pullable; ADR-028
+d3 amendment), copying only verified dumps whose checksum still matches ("never claim a good
+copy that doesn't exist"), freshness at `/dumps/last-copy-status.json`. Restore-from-S3 is
+the acceptance proof (proven end-to-end). Honest RPO: local ≤ dump interval; off-host ≤ dump
++ replication interval (worst ~48h at daily defaults). Alert wiring remains operator duty
+(ADR-028 d4 manual-check posture).
+
+### 10.5 Ops surface (ADR-028 d4, P9-05/05b/07)
+
+`scripts/ops-status.sh` — seven-signal one-command summary (drill/copy/ingest status, disk
+headroom, cert expiry, worker heartbeat, healthz/readyz); exit 0 = no FAIL, WARN never fails
+(opt-in-absent = healthy-by-posture); freshness window shared (OPS_FRESHNESS_SECONDS, 48h
+default). Admin-only `GET /api/v1/ops/backup-status` (both backup legs, states
+ok|failed|stale|not-running, never-500) feeds the admin backup-status dashboard widget
+(widget-registry pattern; catalogue-seeded via migration 0026; role-visibility residual
+KI-028). Ingestion status: `/ingest-status/last-ingest-status.json` (P9-07) — dead-cron =
+stale = FAIL semantics.
+
+### 10.6 Provisioning (P9-06)
+
+`backend/scripts/` user-provisioning CLI is the production user path (no default passwords,
+no seed dependency in production); `make seed-demo` remains dev-only and refuses
+ENVIRONMENT=production.
+
