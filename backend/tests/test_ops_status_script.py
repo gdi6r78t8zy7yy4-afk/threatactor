@@ -86,6 +86,9 @@ case "$1" in
       run)
         case "${STUB_RUN_MODE:-missing}" in
           missing) exit 42 ;;
+          # 43 = the in-container read found a DIRECTORY where the file should be
+          # (QA-17 F-05-04(1)) — a read error, never the benign absent case.
+          dir) exit 43 ;;
           error) echo "stub-docker: compose run failed" >&2; exit 1 ;;
           *) printf '%s\\n' "${STUB_RUN_CONTENT:-}"; exit 0 ;;
         esac
@@ -780,6 +783,100 @@ def test_disk_knob_zero_is_legitimate_never_fail(
     assert "OPS_DISK_MIN_FREE_PCT" not in proc.stderr, (
         f"the legitimate 0 must not warn: {proc.stderr}"
     )
+
+
+# --------------------------------------------------------------------------- fail-open edges
+# QA review 17 F-05-04: two tampered/corrupt-volume edges where the script must not
+# diverge from the endpoint (which parses real JSON and gets both right):
+#   (1) a DIRECTORY where a status file should be — a read error, never the benign
+#       opt-in-absent WARN;
+#   (2) a literal `"ok": true` token inside an ok=false file's detail — the state must
+#       come from the ACTUAL top-level ok field, not a substring anywhere in the file.
+
+
+def test_status_dir_directory_entry_is_fail_not_absent_warn(
+    stub_bin: Path,
+    tmp_path: Path,
+    health_base: str,
+) -> None:
+    # F-05-04(1): a DIRECTORY named like a status file. The endpoint maps
+    # IsADirectoryError to `failed`; the script must FAIL too — never WARN "absent".
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).mkdir()  # a directory where the file should be
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "FAIL", proc.stdout
+    assert verdicts["copy-status"] == "PASS"  # legs independent
+
+
+def test_compose_run_directory_entry_is_fail_not_absent_warn(
+    stub_bin: Path,
+    tmp_path: Path,
+    health_base: str,
+) -> None:
+    # F-05-04(1) via the Docker Desktop read path: the one-off container read must
+    # distinguish "directory where the file should be" from "genuinely absent"
+    # (stub exit 43 = the directory signal; 42 = genuinely absent ⇒ WARN).
+    env = {
+        **_healthy_env(tmp_path),
+        "OPS_API_BASE": health_base,
+        "STUB_MOUNTPOINT": "/nonexistent-mac-style-mountpoint",
+        "STUB_RUN_MODE": "dir",
+    }
+    proc = _run(stub_bin, None, env_extra=env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "FAIL", proc.stdout
+    assert verdicts["copy-status"] == "FAIL", proc.stdout
+
+
+def test_compose_run_read_command_distinguishes_directory() -> None:
+    # Source-level pin for the in-container command (the stub above cannot execute
+    # it): the fallback read must exit 43 for a DIRECTORY — anything else stays
+    # 42 (genuinely absent) / 0 (read). Same source-pin idiom as the redis-cli pin.
+    source = SCRIPT.read_text()
+    assert "elif [ -d /dumps/$name ]; then exit 43" in source, (
+        "the compose-run fallback must distinguish a directory from an absent file"
+    )
+
+
+def test_fake_ok_token_inside_detail_does_not_mask_failed_leg(
+    stub_bin: Path,
+    tmp_path: Path,
+    health_base: str,
+) -> None:
+    # F-05-04(2): a file whose detail carries the literal token `"ok": true` must
+    # NOT flip the verdict — the state comes from the actual top-level ok field.
+    # (Unreachable from producer output — json_safe strips quotes — but a
+    # tampered/corrupt volume must not mask a failed leg.)
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    fresh = (datetime.now(UTC) - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (status_dir / DRILL_FILE).write_text(
+        f'{{"ok": false, "ts": "{fresh}", "detail": "tampered marker ok-true {{"ok": true}} inside"}}\n'
+    )
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "FAIL", proc.stdout
+    assert "last drill ok" not in proc.stdout, proc.stdout
+    assert verdicts["copy-status"] == "PASS"
 
 
 def test_script_does_not_leak_secrets_or_passwords(
