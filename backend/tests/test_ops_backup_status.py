@@ -259,6 +259,93 @@ async def test_malformed_status_file_is_failed_not_500(app, status_dir: Path) ->
     assert body["copy"]["state"] == "ok"
 
 
+# --------------------------------------------------------------------------- QA-17 folds
+# F-05-02: deeply-nested JSON → json.loads raises RecursionError (a RuntimeError, NOT
+# caught by `except ValueError`) which unwound to HTTP 500 — the never-500 contract
+# must hold for ALL malformed input.
+# F-05-03: no size bound on the status-file READ and no bound on the ok/failed-path
+# detail — QA proved a 5 MB detail echoed in full and a multi-GB file would load into
+# api memory per admin request. The malformed-path snippet was already bounded (160).
+# F-05-05: the null-ts path had no suite pin (QA verified the behaviour manually).
+
+
+async def test_deeply_nested_json_is_failed_not_500(app, status_dir: Path) -> None:
+    # F-05-02. QA reproduced end-to-end with a 200k-'[' file (HTTP 500 proven). This
+    # pins the parse-recursion class UNDER the read bound (30k '[' reliably raises
+    # RecursionError from json.loads on this interpreter — a RuntimeError, NOT caught
+    # by `except ValueError`); the oversize 200k-class file is pinned by
+    # test_oversize_status_file_is_failed_not_loaded below.
+    (status_dir / DRILL_FILE).write_text("[" * 30000)
+    _write(status_dir, COPY_FILE, True, 60, "ok")
+
+    cookies = await _login(app, "admin")
+    async with _client(app) as ac:
+        resp = await ac.get(ROUTE, cookies=cookies)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["drill"]["state"] == "failed"
+    assert body["copy"]["state"] == "ok"  # legs independent
+
+
+async def test_oversize_status_file_is_failed_not_loaded(app, status_dir: Path) -> None:
+    # F-05-03: the READ must be bounded — an oversize file (tampered/corrupt volume;
+    # producers cap detail at 300 bytes) degrades to `failed`, never loaded in full.
+    (status_dir / DRILL_FILE).write_text("x" * (70 * 1024))  # > the 64 KiB bound
+    _write(status_dir, COPY_FILE, True, 60, "ok")
+
+    cookies = await _login(app, "admin")
+    async with _client(app) as ac:
+        resp = await ac.get(ROUTE, cookies=cookies)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["drill"]["state"] == "failed"
+    assert "too large" in (body["drill"]["detail"] or "").lower(), body["drill"]
+    assert body["copy"]["state"] == "ok"
+
+
+async def test_producer_detail_is_bounded_on_all_paths(app, status_dir: Path) -> None:
+    # F-05-03: detail echoing must be bounded on the ok AND ok=false paths (the
+    # malformed path was already bounded at 160). Both legs here are far under the
+    # read bound — only the detail bound can save them.
+    _write(status_dir, DRILL_FILE, True, 60, "D" * 5000)
+    _write(status_dir, COPY_FILE, False, 30, "E" * 5000)
+
+    cookies = await _login(app, "admin")
+    async with _client(app) as ac:
+        resp = await ac.get(ROUTE, cookies=cookies)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["drill"]["state"] == "ok"
+    assert body["copy"]["state"] == "failed"
+    # Bounded: 160-char budget + a small truncation marker allowance.
+    for leg in ("drill", "copy"):
+        detail = body[leg]["detail"]
+        assert detail is not None
+        assert len(detail) <= 200, f"{leg} detail unbounded: {len(detail)} chars"
+        assert detail.startswith(("D" * 100, "E" * 100)), detail[:40]
+
+
+async def test_null_ts_is_failed_and_legs_stay_independent(app, status_dir: Path) -> None:
+    # F-05-05: pin the null/missing-ts path ({"ok": true, "ts": null} → failed). The
+    # behaviour is correct today (QA verified manually) — the pin was missing, so a
+    # refactor of _parse_ts/the ts check could regress it with all other tests green.
+    (status_dir / DRILL_FILE).write_text('{"ok": true, "ts": null, "detail": "x"}\n')
+    _write(status_dir, COPY_FILE, True, 60, "ok")
+
+    cookies = await _login(app, "admin")
+    async with _client(app) as ac:
+        resp = await ac.get(ROUTE, cookies=cookies)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["drill"]["state"] == "failed"
+    assert "ts" in (body["drill"]["detail"] or "").lower(), body["drill"]
+    assert body["copy"]["state"] == "ok"  # legs independent (PM dual-file requirement)
+
+
 # --------------------------------------------------------------------------- window + defaults
 
 
