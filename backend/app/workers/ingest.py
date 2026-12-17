@@ -98,14 +98,9 @@ def write_ingest_status(status_dir: str | Path, ok: bool, detail: str) -> Path:
     directory = Path(status_dir)
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / INGEST_STATUS_FILE
-    payload = (
-        '{"ok": %s, "ts": "%s", "detail": "%s"}\n'
-        % (
-            "true" if ok else "false",
-            datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            json_safe(detail),
-        )
-    )
+    ok_literal = "true" if ok else "false"
+    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = f'{{"ok": {ok_literal}, "ts": "{ts}", "detail": "{json_safe(detail)}"}}\n'
     staging = target.with_name(target.name + ".tmp")
     staging.write_text(payload, encoding="ascii")
     os.replace(staging, target)  # atomic publish (POSIX rename within the volume)
@@ -334,13 +329,17 @@ def _detail_is_ok(tokens: list[str]) -> bool:
     return not any("=FAILED" in token or "TIMEOUT(" in token for token in tokens)
 
 
-async def scheduled_ingest(ctx: ArqRedis | None) -> str:
+async def scheduled_ingest(ctx: object | None) -> str:
     """Daily scheduled ingestion (arq cron — registered in WorkerSettings).
 
     Schedules every daily leg through the P8-07 queued→run_collection path, runs the
     optional TAXII leg, waits for terminal outcomes, and publishes the ingest status
     file. INGEST_ENABLED=false ⇒ no-op with no status file (the ops-status signal
     then WARNs 'not configured/running' — the opt-in-absent posture).
+
+    ctx: arq's cron contract passes the worker's pool (an ArqRedis) — typed `object`
+    to match arq's WorkerCoroutine protocol (its `dict` annotation is stale; the
+    maintain_partitions precedent), cast honestly at the queue seam.
     """
     settings = get_settings()
     if not settings.ingest_enabled:
@@ -348,7 +347,7 @@ async def scheduled_ingest(ctx: ArqRedis | None) -> str:
         return "ingest-disabled"
 
     engine = create_async_engine(settings.database_url)
-    queue, owns_queue = await _open_queue(ctx, settings)
+    queue, owns_queue = await _open_queue(cast("ArqRedis | None", ctx), settings)
     try:
         scheduled: dict[str, str] = {}
         tokens: list[str] = []
@@ -396,14 +395,14 @@ async def scheduled_ingest(ctx: ArqRedis | None) -> str:
             await queue.aclose()
 
 
-async def scheduled_ingest_attack(ctx: ArqRedis | None) -> str:
+async def scheduled_ingest_attack(ctx: object | None) -> str:
     """Weekly ATT&CK re-ingest of the PINNED release (Monday 04:30 UTC cron).
 
     Same queued→run_collection path as the daily legs; additionally snapshots the
     technique catalog before the run and diffs it afterwards — the technique delta
     (new/changed since the previous run) lands in the status detail and the worker
     log. ADR-015 boundary: this job ingests data; it never decides ATT&CK version
-    bumps (a manual, ADR-level repo change).
+    bumps (a manual, ADR-level repo change). ctx: see scheduled_ingest.
     """
     settings = get_settings()
     if not settings.ingest_enabled:
@@ -411,7 +410,7 @@ async def scheduled_ingest_attack(ctx: ArqRedis | None) -> str:
         return "ingest-disabled"
 
     engine = create_async_engine(settings.database_url)
-    queue, owns_queue = await _open_queue(ctx, settings)
+    queue, owns_queue = await _open_queue(cast("ArqRedis | None", ctx), settings)
     try:
         pre = await _snapshot_techniques(engine)
         disposition, run_id = await _schedule_connector(engine, queue, ATTACK_CONNECTOR)

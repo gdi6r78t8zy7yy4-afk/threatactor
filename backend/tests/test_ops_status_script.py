@@ -923,7 +923,7 @@ def test_script_does_not_leak_secrets_or_passwords(
     assert "redis-cli -a" not in source and "redis-cli --pass" not in source
 
 
-# --------------------------------------------------------------------------- P9-07 ingest-status signal
+# --------------------------------------------------------------------------- P9-07 ingest-status
 # ADDITIVE signal for the scheduled-ingestion crons (ADR-028 decision 5 / P9-07): the
 # worker's arq ingest jobs write last-ingest-status.json {ok, ts, detail} into the
 # ingest-status volume; the script reads it with the SAME freshness + anchored-ok

@@ -205,8 +205,8 @@ def worker_settings_mod() -> Iterator[object]:
     without ambient-env luck. The module is reloaded again afterwards so no other suite
     sees the pinned build.
     """
-    from app.core.config import get_settings
     import app.workers.settings as ws
+    from app.core.config import get_settings
 
     saved = {k: os.environ.get(k) for k in ("INGEST_HOUR", "INGEST_MINUTE")}
     os.environ["INGEST_HOUR"] = "4"
@@ -232,7 +232,7 @@ def test_worker_settings_register_ingest_crons(worker_settings_mod: object) -> N
     weekly re-ingest of the PINNED version (ADR-028 d5 / ADR-015) on Monday 04:30 UTC.
     The P8-01 partition-maintenance cron must stay registered (no regression).
     """
-    jobs = list(getattr(worker_settings_mod, "WorkerSettings").cron_jobs)  # type: ignore[attr-defined]
+    jobs = list(worker_settings_mod.WorkerSettings.cron_jobs)  # type: ignore[attr-defined]
     by_coro = {cj.coroutine.__name__: cj for cj in jobs}
     assert "maintain_partitions" in by_coro, "P8-01 cron must survive"
 

@@ -573,7 +573,6 @@ async def test_attack_weekly_delta_detection_and_idempotent_rerun(
     await _seed_catalog(ingest_db)
 
     import app.connectors.registry as registry_mod
-    import app.workers.ingest as ingest_mod
 
     payload = _modified_bundle()
 
