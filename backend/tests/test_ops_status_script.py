@@ -699,6 +699,89 @@ def test_default_window_is_48h_documented_convention(
     assert _verdicts(proc.stdout)["drill-status"] == "FAIL"
 
 
+# --------------------------------------------------------------------------- knob guards
+# KI-021 discipline (QA review 17 F-05-01): every numeric knob must reject leading-zero
+# values — bash/POSIX arithmetic parses them as OCTAL ("08"/"09" are fatal, "010"
+# silently becomes 8). Before the fix OPS_DISK_MIN_FREE_PCT had NO such guard: the
+# script DIED at the disk arithmetic after 2 of 6 signal lines (or silently changed the
+# threshold). `0` is the exception for THIS knob — it is the legitimate "never fail the
+# disk check" value and the guard must preserve it.
+
+
+@pytest.mark.parametrize("bad_value", ["08", "09", "018", "010"])
+def test_disk_knob_leading_zero_rejected_not_crash(
+    stub_bin: Path,
+    tmp_path: Path,
+    health_base: str,
+    bad_value: str,
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            # 95% used ⇒ 5% free ⇒ FAILs below the DEFAULT threshold 10 — so the
+            # fallback threshold is observable in the verdict, unlike a silent
+            # octal misparse (e.g. 010→8) which would keep the same verdict here.
+            "STUB_DF_MODE": "low",
+            "OPS_DISK_MIN_FREE_PCT": bad_value,
+        },
+    )
+
+    # The script must NOT die: all six signal lines + the summary still report.
+    verdicts = _verdicts(proc.stdout)
+    assert len(verdicts) == len(SIGNALS), f"all six signals must still report: {verdicts}"
+    assert "summary:" in proc.stdout, f"summary line missing:\n{proc.stdout}"
+    assert "value too great for base" not in proc.stderr, proc.stderr
+    # Warning emitted + the documented default used (KI-021: warn loudly, fall back).
+    assert "WARNING" in proc.stderr, proc.stderr
+    assert bad_value in proc.stderr, f"the rejected value must be named: {proc.stderr}"
+    # The DEFAULT (10) was used — the verdict message reports 10, never the typo'd
+    # token (which is what a silent octal misparse would echo).
+    assert verdicts["disk-headroom"] == "FAIL", proc.stdout  # 5% free < default 10
+    assert "fails below 10% free" in proc.stdout, proc.stdout
+    assert bad_value not in proc.stdout, proc.stdout
+    # Exit semantics intact: one FAIL ⇒ 1.
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+
+
+def test_disk_knob_zero_is_legitimate_never_fail(
+    stub_bin: Path,
+    tmp_path: Path,
+    health_base: str,
+) -> None:
+    # QA-17 F-05-01 fix care: unlike the other knobs, `0` is a LEGITIMATE value here
+    # ("never fail the disk check") — the leading-zero guard must not reject it.
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            "STUB_DF_MODE": "low",  # 95% used — would FAIL under the default 10
+            "OPS_DISK_MIN_FREE_PCT": "0",
+        },
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["disk-headroom"] == "PASS", proc.stdout
+    assert "OPS_DISK_MIN_FREE_PCT" not in proc.stderr, (
+        f"the legitimate 0 must not warn: {proc.stderr}"
+    )
+
+
 def test_script_does_not_leak_secrets_or_passwords(
     stub_bin: Path, tmp_path: Path, health_base: str
 ) -> None:
