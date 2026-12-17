@@ -749,7 +749,15 @@ def test_disk_knob_leading_zero_rejected_not_crash(
     # token (which is what a silent octal misparse would echo).
     assert verdicts["disk-headroom"] == "FAIL", proc.stdout  # 5% free < default 10
     assert "fails below 10% free" in proc.stdout, proc.stdout
-    assert bad_value not in proc.stdout, proc.stdout
+    # SCOPED to the disk-headroom verdict line: a whole-stdout check collides with the
+    # UTC hour inside the header timestamp ("08" during 08:xx UTC) — a daily-failing
+    # false alarm found by the PM gate 2026-12-17; product behaviour was always correct,
+    # the assertion was over-broad. The verdict line is what a silent octal misparse
+    # would echo the typo'd token into ("fails below 010% free" pre-fix).
+    disk_line = next(
+        (ln for ln in proc.stdout.splitlines() if ln.startswith("disk-headroom")), ""
+    )
+    assert bad_value not in disk_line, proc.stdout
     # Exit semantics intact: one FAIL ⇒ 1.
     assert proc.returncode == 1, proc.stdout + proc.stderr
 
