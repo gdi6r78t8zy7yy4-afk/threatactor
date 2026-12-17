@@ -99,6 +99,24 @@ async def test_widget_registry_seeded_and_readable(dash_db: str, app) -> None:  
         assert w["schema_version"] >= 1 and isinstance(w["config"], dict)
 
 
+async def test_widget_registry_seeds_backup_status(dash_db: str, app) -> None:  # type: ignore[no-untyped-def]
+    """P9-05b: the backup-status widget is in the SERVER catalogue (tile path + dropdown).
+
+    Until seeded, the frontend renders a pinned admin-only card as a stopgap; once the
+    catalogue serves the key the pinned card steps aside and the standard grid-widget path
+    takes over (pinned by the frontend's "when the server catalogue serves backup-status"
+    test). The catalogue has no role column — visibility gating for admins is client-side
+    + the endpoint's own admin-only 403 (KI-028 records the residual).
+    """
+    cookies, _ = await _login(app, "reader")
+    async with _client(app) as ac:
+        resp = await ac.get("/api/v1/widgets", cookies=cookies)
+        assert resp.status_code == 200, resp.text
+    items = {w["key"]: w for w in resp.json()["items"]}
+    assert "backup-status" in items, "widget_definition missing the backup-status seed (P9-05b)"
+    assert items["backup-status"]["title"] == "Backup Status"
+
+
 # --------------------------------------------------------------------------- layout lifecycle
 
 
