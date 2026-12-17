@@ -424,7 +424,7 @@ def test_malformed_status_file_is_fail_not_crash(
     verdicts = _verdicts(proc.stdout)
     assert verdicts["drill-status"] == "FAIL"
     assert verdicts["copy-status"] == "FAIL"
-    assert len(verdicts) == len(SIGNALS), f"all six signals must still report: {verdicts}"
+    assert len(verdicts) == len(SIGNALS), f"all seven signals must still report: {verdicts}"
 
 
 def test_low_disk_is_fail(
@@ -742,9 +742,9 @@ def test_disk_knob_leading_zero_rejected_not_crash(
         },
     )
 
-    # The script must NOT die: all six signal lines + the summary still report.
+    # The script must NOT die: all seven signal lines + the summary still report.
     verdicts = _verdicts(proc.stdout)
-    assert len(verdicts) == len(SIGNALS), f"all six signals must still report: {verdicts}"
+    assert len(verdicts) == len(SIGNALS), f"all seven signals must still report: {verdicts}"
     assert "summary:" in proc.stdout, f"summary line missing:\n{proc.stdout}"
     assert "value too great for base" not in proc.stderr, proc.stderr
     # Warning emitted + the documented default used (KI-021: warn loudly, fall back).
