@@ -19,7 +19,14 @@ describe("query-key taxonomy", () => {
   });
 
   it("no two static leaves collide", () => {
-    const leaves = [qk.auth.me, qk.health.livez, qk.health.readyz, qk.apiTokens.all];
+    const leaves = [
+      qk.auth.me,
+      qk.health.livez,
+      qk.health.readyz,
+      qk.apiTokens.all,
+      // P9-05b: the ops backup-status feed roots at its resource name like every other key.
+      qk.ops.backupStatus,
+    ];
     expect(new Set(leaves.map((l) => l.join("/"))).size).toBe(leaves.length);
   });
 });
