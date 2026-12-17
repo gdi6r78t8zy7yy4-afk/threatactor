@@ -7,29 +7,69 @@ All host ports bind to 127.0.0.1 only — never expose this stack directly to a 
 
 ## Start / stop
 
-```bash
-make api worker          # build + start postgres, redis, API, arq worker (dev stack)
-docker compose ps        # all four services should report (healthy)
-make frontend            # Vite dev server (separate process, port 5173)
+Full initiation sequence (development stack):
 
-docker compose down      # stop; volumes (pg-data, redis-data) persist
-docker compose down -v   # DESTRUCTIVE — also deletes database + redis data
+```bash
+# 1. Configure — copy the example env and fill EVERY required secret (no defaults;
+#    compose fails by name if any is missing — the P1-01 contract). Generate with:
+#    openssl rand -hex 32
+cp .env.example .env && chmod 600 .env
+#    Required: JWT_SECRET, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB,
+#    REDIS_PASSWORD, CTI_API_DB_PASSWORD, CTI_WORKER_DB_PASSWORD,
+#    CTI_MIGRATE_DB_PASSWORD  (P9-03 least-privilege DB roles — see "Database roles
+#    & secrets" below), RESTIC_PASSWORD (P9-04 off-host backups — the .env.example
+#    placeholder is NOT a secret; replace it before enabling the offhost profile).
+
+# 2. Start the stack
+make api worker           # build + start postgres, redis, API (:8000), arq worker
+docker compose ps         # all four services report (healthy)
+
+# 3. Migrate + demo data (first start; migrations are two-stage — next section)
+make migrate
+make seed-demo            # random demo password printed once (nothing committed — KI-010)
+
+# 4. Verify
+./scripts/compose-smoke.sh   # healthchecks + /readyz + queue round-trip verification
+./scripts/ops-status.sh      # one-command ops summary (or `make ops-status`) — "Daily check"
+
+# 5. Frontend (separate process, :5173)
+make frontend
 ```
 
 Ports come from `.env` (`POSTGRES_PORT`, `REDIS_PORT`, `API_PORT`). The API readiness probe
 is `/api/v1/readyz` (checks DB connectivity); liveness is `/api/v1/healthz`. The worker's
-healthcheck proves the arq process is alive and talking to Redis.
+healthcheck proves the arq process is alive and talking to Redis — the same key the
+`worker-heartbeat` ops signal reads.
+
+Optional profiles (never started by a plain `up`): `--profile backups` (scheduled dump +
+restore-drill sidecar) and `--profile offhost` (encrypted off-host replication — needs
+`RESTIC_PASSWORD` + the SeaweedFS test target or production S3 config; see "Off-host
+replication"). Production TLS edge: `make prod-up` / `make proxy-smoke` — see "TLS edge /
+reverse proxy".
+
+```bash
+docker compose down      # stop; volumes (pg-data, redis-data) persist
+docker compose down -v   # DESTRUCTIVE — also deletes database + redis data
+```
 
 ## Migrations & demo data
 
 ```bash
-make migrate             # alembic upgrade head — runs INSIDE the api container
-make seed-demo           # fictional demo users/actors/campaigns (idempotent)
+make migrate             # TWO-STAGE (P9-03): stage 1 = owner-side role bootstrap
+                         # (backend/scripts/bootstrap_db_roles.py, idempotent); stage 2 =
+                         # alembic upgrade head as cti_migrate via the profile-gated one-shot
+                         # `migrate` compose service. Migrations NEVER run in the api container
+                         # (it runs as cti_api — DML only). Idempotent + safe to re-run.
+make seed-demo           # fictional demo users/actors/campaigns (idempotent; refuses
+                         # ENVIRONMENT=production)
 ```
+
+The full role model (cti_api / cti_worker / cti_migrate, permission matrix, password rotation)
+is in "Database roles & secrets" below.
 
 > **After adding a NEW migration:** the image bakes `migrations/`, so rebuild first —
 > `docker compose build api worker && docker compose up -d api worker` — then `make migrate`.
-> Without the rebuild, alembic inside the container only sees the old asset set (silent no-op).
+> Without the rebuild, the migrate service only sees the old asset set (silent no-op).
 
 `make seed-demo` creates one user per role plus fictional content so dashboards/graphs render:
 

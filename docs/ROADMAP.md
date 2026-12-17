@@ -87,10 +87,32 @@ Acceptance: no open Criticals · clean-clone deploy documented · restore drill 
 
 Registered 2026-12-03 by PM per user directive: fix all remaining known issues one-by-one under the same TDD/PM-gate pipeline. Delivered: automated partition maintenance for audit_log+collection_run (migration 0022 + first real arq cron job — KI-005); users.updated_at DB trigger (0023 — KI-006, issue was worse than recorded); connect-time SSRF gate closing the DNS-rebinding TOCTOU (KI-019); trusted-proxy XFF rate-limit keying with fail-closed fallback (KI-007); zero committed secrets with a static-scan gate (KI-010); refresh network resilience with fail-closed preservation (KI-011); connector execution moved to the arq queue (KI-016 — migration 0024, advisory-lock dedup after the partitioned-unique-index pivot); backup restore-drill automation + failure marker (KI-020 → Mitigated — marker-guarded scratch identity, checksum-first drill, status file, monitoring hook); coverage greenlet config (KI-015 resolved — HTTP-driven attribution 46.9%→92.0%, plus an honest correction disproving KI-015's own control-module claim). Execution model: ADR-027 (2026-12-14) re-enabled subagents (user request queue removed the one-query constraint), restoring independent QA/PM gates. **P8-08 is the pipeline's proving ground: the first task REJECTed by independent QA (3 Majors, each reproduced with real mutations and real DB destruction) and fully remediated red-test-first (9 findings closed, re-review ACCEPT, PM ACCEPT).** Residuals: KI-020 off-host copies + alert wiring (operator duty, production-go-live trigger), KI-021 leading-zero KEEP misparse (Minor, non-blocking).
 
+## Phase 9 — Production go-live prep · IN PROGRESS (registered 2026-12-16; ADR-028)
+
+Registered from the user-approved plan discussion (2026-12-16) and consolidated into ADR-028
+(seven decisions: TLS edge, scheduled ingestion cadence, backup off-host leg, manual-check
+alerting posture, provisioning path, least-privilege DB roles, secrets injection). Tasks:
+P9-01 target-architecture ADR · P9-02 TLS edge (Caddy overlay, digest-pinned) · P9-03
+least-privilege DB roles (cti_api/cti_worker/cti_migrate) + secrets hardening · P9-04
+off-host backup (restic → S3-compatible, restore-from-S3 proof) · P9-05+05b ops dashboard
+(ops-status.sh) + admin backup-status widget · P9-06 user-provisioning CLI (production path) ·
+P9-07 daily scheduled ingestion (arq crons) · P9-08 production rehearsal + go/no-go ·
+P9-09 minor hardening follow-ups (all pre-P9-08).
+
+**State (2026-12-17):** P9-01, P9-02, P9-03, P9-04, P9-05 (+05b), P9-06 **DONE** (PM-accepted).
+P9-07 **REVIEW** (delivered, orchestrator-verified, QA gate pending). P9-09 + P9-08 READY
+(P9-09 must land before the P9-08 rehearsal). Notable: three independent-gate arcs in project
+history (P8-08, P9-03, P9-05 wave) — each an independent QA REJECT with reproduced findings →
+red-first remediation → scoped re-review ACCEPT → PM acceptance; KI-020's off-host leg CLOSED
+(alert-wiring leg remains operator duty per ADR-028 d4); KI-021 folded; new residuals recorded
+(KI-026 suite-skip-on-CI, KI-027 bootstrap-against-shared-cluster, KI-028 catalogue role
+visibility, KI-029 ingest-signal granularity). Standing operational item: dev host data volume
+93% full — `ops-status` correctly FAILs it; prune before backup-sidecar workloads.
+
 ## Standing policies
 
 TDD per ADR-005 · PM gate on every task · one LLM session at a time + 15-min autonomous backoff (ADR-008) · honest status in TASKS.md.
 
 ---
 
-**Project status: COMPLETE (2026-12-14).** Phases 0–8 delivered; every KI in the register is closed or explicitly dispositioned (residuals: KI-020 off-host copies + alert wiring — operator duty at any production go-live; KI-021 Minor, non-blocking). Final full-chain `make ci` run: recorded in docs/TEST_RESULTS.md (2026-12-14). Priority follow-ups for any future work are listed in HANDOVER (Phase 8 close-out section). P8-08/P8-09 carry independent QA + PM acceptance per ADR-027; earlier phases were self-reviewed per ADR-013 (honest labelling throughout).
+**Project status: Phase 9 in progress (2026-12-17).** Phases 0–8 delivered and accepted; Phase 9 (production go-live prep) — six of eight tasks PM-accepted, daily scheduled ingestion in QA, the P9-09 follow-ups and the P9-08 production rehearsal + go/no-go queued. The go/no-go decision itself is P9-08's deliverable. Prior full-chain `make ci` run: recorded in docs/TEST_RESULTS.md (2026-12-14); the Phase 9 close will record a fresh one. P8-08/P8-09/P9-03/P9-05-wave carry independent QA + PM acceptance per ADR-027; earlier phases were self-reviewed per ADR-013 (honest labelling throughout).
