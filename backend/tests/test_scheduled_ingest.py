@@ -251,6 +251,40 @@ def test_worker_settings_register_ingest_crons(worker_settings_mod: object) -> N
     assert callable(daily.coroutine) and callable(attack.coroutine)
 
 
+def test_ingest_cron_timeouts_exceed_internal_deadline(worker_settings_mod: object) -> None:
+    """F-18-02 consistency pin — the cross-layer constant drift no other test sees.
+
+    arq kills a job at its EFFECTIVE timeout: CronJob.timeout_s when set, else the
+    Worker's job_timeout — default 300s (arq worker.py:204) — and cron() defaults
+    timeout=None (arq cron.py:142). RUN_TIMEOUT_SECONDS (the internal wait deadline
+    whose expiry publishes TIMEOUT + ok=false) is 900s. With no explicit cron
+    timeout, a firing running 300-900s is cancelled MID-WAIT — before any status
+    publish: the TIMEOUT token is production-dead code and a persistently-slow
+    firing leaves the previous day's ok=true file serving PASS for up to 48h
+    (QA review 18 Probe 2 class). Both ingest crons must therefore carry an
+    explicit timeout STRICTLY above the internal deadline, so the internal
+    deadline is the reachable, observable failure path.
+    """
+    from app.workers.ingest import RUN_TIMEOUT_SECONDS
+
+    jobs = list(worker_settings_mod.WorkerSettings.cron_jobs)  # type: ignore[attr-defined]
+    by_coro = {cj.coroutine.__name__: cj for cj in jobs}
+    for name in ("scheduled_ingest", "scheduled_ingest_attack"):
+        cj = by_coro.get(name)
+        assert cj is not None, f"{name} cron missing: {sorted(by_coro)}"
+        assert cj.timeout_s is not None, (
+            f"{name}: cron() must set timeout= explicitly — None falls back to arq's "
+            f"default job_timeout=300s, which is BELOW the internal deadline "
+            f"RUN_TIMEOUT_SECONDS={RUN_TIMEOUT_SECONDS}: arq would cancel the firing "
+            "mid-wait, before any status publish (F-18-02)"
+        )
+        assert cj.timeout_s > RUN_TIMEOUT_SECONDS, (
+            f"{name}: effective arq timeout {cj.timeout_s}s must strictly exceed the "
+            f"internal deadline RUN_TIMEOUT_SECONDS={RUN_TIMEOUT_SECONDS} so the "
+            "TIMEOUT(ok=false) path is reachable instead of a silent arq kill"
+        )
+
+
 # --------------------------------------------------------------------------- disabled gate
 
 

@@ -784,6 +784,81 @@ async def test_cron_fires_under_real_arq_worker_end_to_end(
         assert worker.jobs_failed == 0
 
 
+# --------------------------------------------------------------------------- kill observability
+
+
+async def test_arq_kill_mid_wait_publishes_observable_failure(
+    ingest_db: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-18-02 (QA Probe 2 reproduced against the fixed code): a real arq Worker
+    whose job timeout is BELOW the internal deadline kills the firing MID-WAIT
+    (CancelledError inside _await_runs's sleep — the kill lands before any status
+    publish). The kill must still produce an OBSERVABLE failure: the status file
+    gets ok=false with a KILLED token — never a silent cancel that leaves the
+    previous firing's ok=true file serving PASS for up to 48h.
+
+    Against current code this cannot pass: the kill lands silently (no handler,
+    no publish — no status file at all), and pre-F-18-01 the legs never even
+    reached the wait (dict-ctx enqueue failure). The internal deadline is kept
+    far beyond the kill so the kill provably lands mid-wait."""
+    import app.connectors.registry as registry_mod
+    import app.workers.ingest as ingest_mod
+
+    # Internal deadline far beyond arq's kill → the kill lands mid-wait, not via
+    # the internal TIMEOUT path (which test_wait_deadline_is_bounded covers).
+    monkeypatch.setattr(ingest_mod, "RUN_TIMEOUT_SECONDS", 120)
+    monkeypatch.setattr(ingest_mod, "POLL_INTERVAL_SECONDS", 0.2)
+
+    class SlowConnector:
+        """One leg whose run_collection job stays RUNNING past the kill, so the
+        cron job is inside _await_runs when arq cancels it. Bounded so the worker
+        closes cleanly after the assertion."""
+
+        name = "cisa_kev"
+
+        def __init__(self, engine: AsyncEngine) -> None:
+            self._engine = engine
+
+        async def collect(self) -> int:
+            await asyncio.sleep(8)
+            return 1
+
+    monkeypatch.setitem(
+        registry_mod.REGISTRY, "cisa_kev", lambda engine: SlowConnector(engine)
+    )
+    _patch_registry(monkeypatch, ["cisa_advisories", "nvd", "epss"], fail=set())
+
+    worker = Worker(
+        functions=[run_collection],
+        # timeout=1 < internal deadline (120s): arq kills the firing at ~1s,
+        # mid-wait. hour/minute keep the cron from re-firing in the test window.
+        cron_jobs=[cron(scheduled_ingest, hour=4, minute=0, run_at_startup=True, timeout=1)],
+        redis_settings=RedisSettings.from_dsn(_redis_dsn()),
+        handle_signals=False,
+        max_jobs=10,
+    )
+    task = asyncio.create_task(worker.async_run())
+    try:
+        status_path = tmp_path / INGEST_STATUS_FILE
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 20
+        while not status_path.exists():
+            if loop.time() > deadline:
+                pytest.fail(
+                    "the killed firing published no status file — silent cancel "
+                    "(F-18-02: an arq-killed firing must surface ok=false, not die "
+                    "silently leaving the previous ok=true file serving PASS)"
+                )
+            await asyncio.sleep(0.25)
+        status = _status_file(tmp_path)
+        assert status["ok"] is False, status["detail"]
+        assert "KILLED" in status["detail"], status["detail"]
+    finally:
+        await worker.close()  # waits for the slow run_collection to finish
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 # --------------------------------------------------------------------------- heartbeat
 
 
