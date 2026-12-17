@@ -42,6 +42,14 @@ router = APIRouter(prefix="/ops", tags=["ops"])
 DRILL_STATUS_FILE = "last-drill-status.json"
 COPY_STATUS_FILE = "last-copy-status.json"
 _MAX_RAW_SNIPPET = 160  # malformed-file detail: enough to diagnose, bounded in size
+# QA-17 F-05-03: bound the status-file READ — the producers cap detail at 300 bytes
+# (json_safe head -c), so a legitimately larger file means a tampered/corrupt volume;
+# it degrades to `failed` instead of loading into api memory per admin request.
+_MAX_STATUS_FILE_BYTES = 64 * 1024
+# QA-17 F-05-03: bound the producer-detail echo on ALL paths (the malformed-path
+# snippet was already bounded; the ok/ok=false paths were not).
+_MAX_DETAIL_CHARS = 160
+_TRUNCATED_SUFFIX = "... (truncated)"
 
 
 def _parse_ts(value: object) -> datetime | None:
@@ -57,14 +65,28 @@ def _parse_ts(value: object) -> datetime | None:
     return parsed
 
 
+def _bounded_detail(detail: str | None) -> str | None:
+    """Bound a producer detail echoed to the caller (QA-17 F-05-03) — the malformed
+    path was already bounded at _MAX_RAW_SNIPPET; every path echoing file content
+    must be bounded, or a tampered/corrupt volume can make the api echo megabytes."""
+    if detail is None:
+        return None
+    if len(detail) <= _MAX_DETAIL_CHARS:
+        return detail
+    return detail[:_MAX_DETAIL_CHARS] + _TRUNCATED_SUFFIX
+
+
 def _read_leg(
     path: Path, freshness_seconds: int, absent_detail: str, leg: str
 ) -> BackupLegStatus:
     """Derive one leg's state from its status file. NEVER raises: every failure mode
-    (absent, unreadable, malformed, ok=false, stale) maps to a state on a 200 response
-    — an ops endpoint that 500s on the very failures it exists to report is useless."""
+    (absent, unreadable, oversize, malformed, deep-nested/unparseable, ok=false, stale)
+    maps to a state on a 200 response — an ops endpoint that 500s on the very failures
+    it exists to report is useless. Reads are size-bounded and every echoed producer
+    detail is length-bounded (QA-17 F-05-02/F-05-03)."""
     try:
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read(_MAX_STATUS_FILE_BYTES + 1)
     except FileNotFoundError:
         return BackupLegStatus(state="not-running", detail=absent_detail)
     except OSError as exc:
@@ -75,6 +97,15 @@ def _read_leg(
             detail=f"status file unreadable: {exc.strerror or exc.errno or 'OS error'}",
         )
 
+    if len(raw) > _MAX_STATUS_FILE_BYTES:
+        # QA-17 F-05-03: oversize file — never loaded in full, never parsed. This
+        # also removes the deep-nesting vector for files above the bound.
+        logger.warning("ops_status.leg_too_large", extra={"leg": leg})
+        return BackupLegStatus(
+            state="failed",
+            detail=f"status file too large (read limit {_MAX_STATUS_FILE_BYTES} bytes)",
+        )
+
     if not raw.strip():
         return BackupLegStatus(state="failed", detail="status file is empty")
 
@@ -82,9 +113,11 @@ def _read_leg(
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("not a JSON object")
-    except ValueError:
+    except (ValueError, RecursionError):
         # The producers guarantee printable-ASCII JSON (QA-13 F-04); anything else means
         # something else wrote this file — surface a bounded snippet for diagnosis.
+        # RecursionError (deeply-nested JSON) is a RuntimeError, NOT a ValueError —
+        # the never-500 contract covers it too (QA-17 F-05-02).
         logger.warning("ops_status.leg_malformed", extra={"leg": leg})
         snippet = raw[:_MAX_RAW_SNIPPET]
         return BackupLegStatus(
@@ -101,7 +134,7 @@ def _read_leg(
         return BackupLegStatus(
             state="failed",
             ts=ts,
-            detail=detail or "status file reports ok=false",
+            detail=_bounded_detail(detail) or "status file reports ok=false",
         )
     if ts is None:
         return BackupLegStatus(
@@ -119,7 +152,7 @@ def _read_leg(
                 "RUNBOOK convention)"
             ),
         )
-    return BackupLegStatus(state="ok", ts=ts, detail=detail)
+    return BackupLegStatus(state="ok", ts=ts, detail=_bounded_detail(detail))
 
 
 @router.get(
