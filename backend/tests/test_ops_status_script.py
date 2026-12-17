@@ -41,6 +41,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "ops-status.sh"
+COMPOSE = REPO_ROOT / "docker-compose.yml"
 
 SIGNALS = (
     "drill-status",
@@ -1126,4 +1127,37 @@ def test_ingest_read_path_source_pins() -> None:
     assert "/ingest-status/$name" in source, "the in-container path must match the mount"
     assert "elif [ -d /ingest-status/$name ]; then exit 43" in source, (
         "the fallback read must distinguish a directory from an absent file (F-05-04)"
+    )
+
+
+def test_ingest_compose_source_pins() -> None:
+    # F-18-03 (QA review 18): the script-side pins above catch SCRIPT drift only —
+    # QA mutation-proved the COMPOSE side was unpinned (renaming the volume in
+    # docker-compose.yml alone left all 36 tests green). This is the compose-side
+    # mirror, same harness (source-level, no stack needed). The worker service —
+    # the stack's only ingest-status writer — must mount the ingest-status volume
+    # at /ingest-status, and the volume must be declared. A removed MOUNT would
+    # mask a healthy ingest as WARN-absent (the reader would never see the
+    # worker's writes); a renamed volume still drifts the documented read path.
+    compose = COMPOSE.read_text()
+
+    # The top-level volumes block must declare the ingest-status volume (the
+    # script's default threatactors_ingest-status derives from project + volume).
+    assert re.search(r"(?m)^  ingest-status:[ \t]*(#.*)?$", compose), (
+        "docker-compose.yml must declare the ingest-status volume in the "
+        "top-level volumes: block"
+    )
+
+    # Isolate the worker service block (2-space-indented service keys only; the
+    # block ends at the next service or the top-level volumes: block) and assert
+    # the mount there — a mount on ANY other service would not be the writer.
+    worker_block = re.search(
+        r"(?ms)^  worker:\n(.*?)(?=^  [A-Za-z0-9_-]+:|^volumes:|\Z)", compose
+    )
+    assert worker_block is not None, "the worker service is missing from docker-compose.yml"
+    assert re.search(
+        r"(?m)^[ \t]*-[ \t]*ingest-status:/ingest-status[ \t]*$", worker_block.group(1)
+    ), (
+        "the worker must mount ingest-status at /ingest-status — the path "
+        "INGEST_STATUS_DIR defaults to and scripts/ops-status.sh reads"
     )
