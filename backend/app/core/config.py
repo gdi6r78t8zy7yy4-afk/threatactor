@@ -52,6 +52,19 @@ class Settings(BaseSettings):
     health_check_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     cors_origins: list[str] = []
 
+    # P9-05 ops backup-status (GET /api/v1/ops/backup-status): directory holding the
+    # sidecar's last-drill-status.json and the off-host replicator's
+    # last-copy-status.json. The api container mounts the backup-dumps volume read-only
+    # at /dumps (docker-compose.yml); the volume is created empty when the opt-in
+    # profiles never ran, and the endpoint then reports not-running (never a 500).
+    ops_status_dir: str = "/dumps"
+    # Freshness window for those markers — the SAME documented knob as
+    # scripts/ops-status.sh (identical env var name + default, shared convention):
+    # 172800s = 48h = 2× the daily BACKUP_INTERVAL_SECONDS / BACKUP_OFFHOST_INTERVAL_SECONDS
+    # (RUNBOOK monitoring-hook pattern: "ts older than 2× the dump interval = stale").
+    # Tune both sides together to 2× your actual interval.
+    ops_freshness_seconds: int = Field(default=172800, ge=1)
+
     @field_validator("cors_origins")
     @classmethod
     def _reject_wildcard_origins(cls, value: list[str]) -> list[str]:

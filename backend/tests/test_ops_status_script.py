@@ -9,11 +9,15 @@ infrastructure is stubbed with PATH shims, because the unit tier has no compose 
   * `docker`  — volume inspect / compose run / compose exec / compose ps / info, driven
                 by STUB_* env vars the test sets;
   * `openssl` — cert fetch + -checkend verdict (no real TLS endpoint here);
-  * `df`      — ONLY in the injected-low-disk test (the healthy path uses real df).
+  * `df`      — real df -P output FORMAT in both verdicts (low/high), because the real
+                host disk genuinely varies (the dev machine had ~7% free on 2026-12-17 —
+                real df correctly FAILed there in the live run; the live evidence for the
+                real-df path is in the task report, not here).
 What is stubbed is the INFRASTRUCTURE OUTPUT, never the script's logic: parsing, the
 48h freshness window, WARN-vs-FAIL semantics and exit codes are all real. Live evidence
-against the real dev stack (real redis heartbeat, real volume) is the RUNBOOK daily-check
-run recorded in the task report — the integration evidence lives there, not here.
+against the real dev stack (real redis heartbeat, real volume, real df) is the
+RUNBOOK daily-check run recorded in the task report — the integration evidence lives
+there, not here.
 
 Pinned contract (acceptance): exit 0 = no FAIL (WARN for opt-in-absent signals never
 fails); any FAIL ⇒ non-zero; every signal emits exactly one grep-able verdict line;
@@ -25,12 +29,11 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import socket
 import subprocess
 import threading
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -128,20 +131,32 @@ case "$1" in
     fi
     ;;
 esac
-printf '-----BEGIN CERTIFICATE-----\\nMIISTUB\\n-----END CERTIFICATE-----\\n'
+# printf -- : the PEM starts with dashes — without --, printf parses them as options.
+printf -- '-----BEGIN CERTIFICATE-----\\nMIISTUB\\n-----END CERTIFICATE-----\\n'
 """
 
 _DF_STUB = """\
 #!/bin/sh
-# Test stub for df — P9-05 injected disk failure only (STUB_DF_MODE=low). The healthy
-# path deliberately uses REAL df (no stub on PATH), so threshold parsing is exercised
-# against real df output too.
-if [ "${STUB_DF_MODE:-}" != low ]; then
-  echo "stub-df: unexpected (tests must set STUB_DF_MODE=low when the stub is on PATH)" >&2
-  exit 1
-fi
-echo "Filesystem     1024-blocks     Used Available Capacity Mounted on"
-echo "stub-fs        100000000  95000000   5000000      95% /"
+# Test stub for df — real df -P output FORMAT, both verdicts available:
+#   STUB_DF_MODE=low   95% used ⇒ disk-headroom FAIL
+#   STUB_DF_MODE=high  40% used ⇒ disk-headroom PASS (deterministic on any host —
+#                      the real host disk genuinely varies, e.g. 7% free on the 2026-12-17
+#                      dev machine, which the REAL df correctly FAILs in live runs)
+# The script's parsing + threshold logic is real; only the infrastructure output is stubbed.
+case "${STUB_DF_MODE:-}" in
+  low)
+    echo "Filesystem     1024-blocks     Used Available Capacity Mounted on"
+    echo "stub-fs        100000000  95000000   5000000      95% /"
+    ;;
+  high)
+    echo "Filesystem     1024-blocks     Used Available Capacity Mounted on"
+    echo "stub-fs        100000000  40000000  60000000      40% /"
+    ;;
+  *)
+    echo "stub-df: unexpected (tests must set STUB_DF_MODE=low|high)" >&2
+    exit 1
+    ;;
+esac
 """
 
 
@@ -164,16 +179,18 @@ def _run(
     status_dir: Path | None,
     *,
     openssl_stub: bool = False,
-    df_stub: bool = False,
     env_extra: dict[str, str] | None = None,
     timeout: int = 90,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the REAL script with a minimal, explicit env (no ambient leakage)."""
+    """Run the REAL script with a minimal, explicit env (no ambient leakage).
+
+    The df stub is always present (deterministic disk verdicts — see _DF_STUB); tests
+    that do not set STUB_DF_MODE via _healthy_env would fail loudly inside the stub.
+    """
     bin_dir = stub_bin
+    _write_stub(bin_dir, "df", _DF_STUB)
     if openssl_stub:
         _write_stub(bin_dir, "openssl", _OPENSSL_STUB)
-    if df_stub:
-        _write_stub(bin_dir, "df", _DF_STUB)
     env: dict[str, str] = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "HOME": os.environ.get("HOME", "/tmp"),
@@ -189,17 +206,23 @@ def _run(
 
 
 def _status_line(ok: bool, age_seconds: float, detail: str) -> str:
-    ts = datetime.now(timezone.utc) - timedelta(seconds=age_seconds)
-    return (
-        '{"ok": %s, "ts": "%s", "detail": "%s"}\n'
-        % ("true" if ok else "false", ts.strftime("%Y-%m-%dT%H:%M:%SZ"), detail)
+    # Byte-format of the producers (printf '{"ok": %s, "ts": "%s", "detail": "%s"}\n').
+    ts = datetime.now(UTC) - timedelta(seconds=age_seconds)
+    return '{{"ok": {}, "ts": "{}", "detail": "{}"}}\n'.format(
+        "true" if ok else "false", ts.strftime("%Y-%m-%dT%H:%M:%SZ"), detail
     )
 
 
 def _healthy_env(tmp_path: Path) -> dict[str, str]:
-    """Env for a fully-healthy run (every signal PASS or opt-in WARN)."""
+    """Env for a fully-healthy run (every signal PASS or opt-in WARN).
+
+    STUB_DF_MODE=high pins a deterministic healthy disk verdict — the real host disk
+    genuinely varies (the 2026-12-17 dev machine has ~7% free, which real df correctly
+    FAILs in live runs; see the live evidence in the task report).
+    """
     return {
-        "STUB_DOCKER_ROOT": str(tmp_path),  # host-visible dir ⇒ real df on a real fs
+        "STUB_DOCKER_ROOT": str(tmp_path),  # host-visible dir ⇒ disk target resolves
+        "STUB_DF_MODE": "high",  # 40% used ⇒ disk-headroom PASS
         "STUB_HEARTBEAT_TTL": "882",  # worker heartbeat fresh
         # STUB_EDGE_RUNNING unset ⇒ edge absent ⇒ cert signal WARN (opt-in posture)
     }
@@ -279,7 +302,9 @@ def test_all_healthy_exits_zero(
     assert verdicts["healthz"] == "PASS"
     # Edge absent on a dev stack ⇒ WARN, never FAIL (opt-in posture).
     assert verdicts["cert-expiry"] == "WARN"
-    assert "FAIL" not in proc.stdout
+    # No verdict line is a FAIL (the summary's "0 FAIL" text is not a verdict).
+    assert all(v != "FAIL" for v in verdicts.values())
+    assert "0 FAIL" in proc.stdout
 
 
 def test_missing_status_files_warn_and_still_exit_zero(
@@ -405,11 +430,10 @@ def test_low_disk_is_fail(
     proc = _run(
         stub_bin,
         status_dir,
-        df_stub=True,
         env_extra={
             **_healthy_env(tmp_path),
             "OPS_API_BASE": health_base,
-            "STUB_DF_MODE": "low",
+            "STUB_DF_MODE": "low",  # override the healthy default: 95% used ⇒ FAIL
             "OPS_DISK_MIN_FREE_PCT": "10",
         },
     )

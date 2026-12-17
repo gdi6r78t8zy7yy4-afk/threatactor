@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -101,15 +101,16 @@ def _client(app):  # type: ignore[no-untyped-def]
 
 
 def _status_line(ok: bool, ts: datetime, detail: str) -> str:
-    """Byte-format of the producers (scheduled-backup.sh / offhost-replicate.sh)."""
-    return (
-        '{"ok": %s, "ts": "%s", "detail": "%s"}\n'
-        % ("true" if ok else "false", ts.strftime("%Y-%m-%dT%H:%M:%SZ"), detail)
+    """Byte-format of the producers (scheduled-backup.sh / offhost-replicate.sh):
+    printf '{"ok": %s, "ts": "%s", "detail": "%s"}\\n' — pinned so fixtures exercise
+    the real parse path (whitespace-exact single spaces around the colons)."""
+    return '{{"ok": {}, "ts": "{}", "detail": "{}"}}\n'.format(
+        "true" if ok else "false", ts.strftime("%Y-%m-%dT%H:%M:%SZ"), detail
     )
 
 
 def _write(status_dir: Path, name: str, ok: bool, age_seconds: float, detail: str) -> None:
-    ts = datetime.now(timezone.utc) - timedelta(seconds=age_seconds)
+    ts = datetime.now(UTC) - timedelta(seconds=age_seconds)
     (status_dir / name).write_text(_status_line(ok, ts, detail))
 
 
@@ -184,11 +185,12 @@ async def test_missing_files_are_not_running_not_500(app) -> None:  # type: igno
 
 
 async def test_unreadable_status_dir_is_failed_not_500(
-    monkeypatch: pytest.MonkeyPatch, app  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # A FILE where the directory should be: every read raises OSError — must degrade to
-    # per-leg `failed` states with 200, never a 500.
-    blocker = monkeypatch.tmp_path / "i-am-a-file"
+    # per-leg `failed` states with 200, never a 500. The app is built AFTER the override
+    # (settings are captured at create_app time), so this test does not use the app fixture.
+    blocker = tmp_path / "i-am-a-file"
     blocker.write_text("not a directory")
     monkeypatch.setenv("OPS_STATUS_DIR", str(blocker))
     from app.core.config import get_settings
@@ -197,9 +199,9 @@ async def test_unreadable_status_dir_is_failed_not_500(
     from app.main import create_app
 
     application = create_app()
-    async with LifespanManager(application) as local_app:
-        cookies = await _login(local_app, "admin")
-        async with _client(local_app) as ac:
+    async with LifespanManager(application):
+        cookies = await _login(application, "admin")
+        async with _client(application) as ac:
             resp = await ac.get(ROUTE, cookies=cookies)
 
     assert resp.status_code == 200, resp.text
@@ -272,9 +274,9 @@ async def test_freshness_window_is_overridable_via_env(
     from app.main import create_app
 
     application = create_app()
-    async with LifespanManager(application) as local_app:
-        cookies = await _login(local_app, "admin")
-        async with _client(local_app) as ac:
+    async with LifespanManager(application):
+        cookies = await _login(application, "admin")
+        async with _client(application) as ac:
             _write(status_dir, DRILL_FILE, True, 300, "capture verified")
             stale = await ac.get(ROUTE, cookies=cookies)
             assert stale.json()["drill"]["state"] == "stale", stale.text
@@ -321,7 +323,11 @@ def test_no_dict_leaks_across_the_boundary() -> None:
     leg = BackupLegStatus(state="ok")
     assert leg.ts is None and leg.detail is None
     body = BackupStatusResponse(
-        drill=leg, copy=BackupLegStatus(state="not-running"), generated_at=datetime.now(timezone.utc)
+        drill=leg,
+        copy_leg=BackupLegStatus(state="not-running"),
+        generated_at=datetime.now(UTC),
     )
-    dumped: dict[str, Any] = json.loads(body.model_dump_json())
+    # The WIRE contract is the PM-mandated shape — JSON keys drill/copy/generated_at
+    # (the copy leg serialises under its alias; the Python attribute is copy_leg).
+    dumped: dict[str, Any] = json.loads(body.model_dump_json(by_alias=True))
     assert set(dumped) == {"drill", "copy", "generated_at"}

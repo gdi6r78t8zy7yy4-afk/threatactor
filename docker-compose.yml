@@ -64,8 +64,21 @@ services:
       # P9-03: the API runs as cti_api — DML only, no DDL/TRUNCATE/DROP (ADR-028 decision 6).
       # Migrations never run here: `make migrate` uses the cti_migrate one-shot service below.
       DATABASE_URL: postgresql+asyncpg://cti_api:${CTI_API_DB_PASSWORD:?set CTI_API_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+      # P9-05: knobs for GET /api/v1/ops/backup-status — SAME names + defaults as
+      # scripts/ops-status.sh (shared freshness convention, see RUNBOOK): the 48h default
+      # is 2× the daily backup/replication interval.
+      OPS_STATUS_DIR: ${OPS_STATUS_DIR:-/dumps}
+      OPS_FRESHNESS_SECONDS: ${OPS_FRESHNESS_SECONDS:-172800}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      # P9-05 (ADDITIVE): read-only access to the backup status files
+      # (last-drill-status.json / last-copy-status.json) for the ops backup-status
+      # endpoint. Same named volume the backups/offhost services write (declared below);
+      # when those opt-in profiles never ran, docker creates the volume EMPTY on up and
+      # the endpoint reports not-running (200, never a 500). Plain `docker compose up`
+      # is unaffected — the mount is read-only and needs no profile.
+      - backup-dumps:/dumps:ro
     depends_on:
       postgres:
         condition: service_healthy
