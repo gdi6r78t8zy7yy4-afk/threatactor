@@ -24,6 +24,7 @@ import json
 import os
 import stat
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -646,6 +647,141 @@ async def test_attack_weekly_failure_lands_in_status_file(
     assert status["ok"] is False
     assert "mitre_attack=FAILED" in status["detail"]
     assert "boom" in status["detail"]
+
+
+# --------------------------------------------------------------------------- F-18-01: the real arq ctx seam
+
+
+def _arq_ctx(pool: ArqRedis) -> dict[str, Any]:
+    """The EXACT ctx shape arq 0.28.0 hands cron coroutines (QA review 18 Probe 1).
+
+    Source truth in the shipped arq: run_cron ENQUEUES the cron as a normal job
+    (worker.py:754-767); run_job then computes ``ctx = {**self.ctx, **job_ctx}``
+    (worker.py:582) — a DICT, not the pool — and calls
+    ``function.coroutine(ctx, ...)`` (worker.py:595); the worker's pool is nested
+    at ``ctx['redis']`` (worker.py:361). The key set below is the live probe's
+    observed set.
+    """
+    return {
+        "redis": pool,
+        "job_id": "arq:qa18-remediation:1",
+        "job_try": 1,
+        "enqueue_time": datetime.now(UTC),
+        "score": 0,
+    }
+
+
+async def test_jobs_under_real_arq_dict_ctx(
+    ingest_db: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-18-01 regression (QA Probe 1's ATTACK leg as a test): both jobs MUST work
+    when called with arq's real dict ctx. Pre-fix, _open_queue treated any non-None
+    ctx as the queue → ``queue.enqueue_job`` →
+    AttributeError: 'dict' object has no attribute 'enqueue_job'
+    → caught per leg → every collection_run row failed + status ok=false."""
+    _patch_registry(monkeypatch, list(DAILY), fail=set())
+    import app.connectors.registry as registry_mod
+
+    monkeypatch.setitem(
+        registry_mod.REGISTRY,
+        "mitre_attack",
+        lambda engine: FakeIngestConnector(engine, "mitre_attack"),
+    )
+
+    pool = ArqRedis.from_url(_redis_dsn())
+    try:
+        ctx = _arq_ctx(pool)
+        result = await _run_with_worker(scheduled_ingest, ctx)
+        assert result == "scheduled-ingest:ok", (
+            f"the daily job must succeed under arq's real dict ctx: {result}"
+        )
+        rows = await _sql(
+            ingest_db,
+            "SELECT connector, status::text AS status, error_summary"
+            " FROM collection_run WHERE connector = ANY($1)",
+            list(DAILY),
+        )
+        assert len(rows) == len(DAILY)
+        for r in rows:
+            assert r["status"] == "success", dict(r)
+            assert "AttributeError" not in (r["error_summary"] or ""), dict(r)
+        daily = _status_file(tmp_path)
+        assert daily["ok"] is True, daily["detail"]
+
+        # The weekly leg — same _open_queue seam, same dict ctx.
+        weekly_dir = tmp_path / "weekly"
+        weekly_dir.mkdir()
+        monkeypatch.setenv("INGEST_STATUS_DIR", str(weekly_dir))
+        from app.core.config import get_settings
+
+        get_settings.cache_clear()
+        try:
+            result_w = await _run_with_worker(scheduled_ingest_attack, ctx)
+            assert result_w == "scheduled-ingest-attack:ok", result_w
+            rows_w = await _sql(
+                ingest_db,
+                "SELECT status::text AS status, error_summary"
+                " FROM collection_run WHERE connector = 'mitre_attack'",
+            )
+            assert len(rows_w) == 1 and rows_w[0]["status"] == "success", rows_w
+            weekly = _status_file(weekly_dir)
+            assert weekly["ok"] is True, weekly["detail"]
+            assert "mitre_attack=ok(5)" in weekly["detail"], weekly["detail"]
+        finally:
+            get_settings.cache_clear()
+    finally:
+        await pool.aclose()
+
+
+async def test_cron_fires_under_real_arq_worker_end_to_end(
+    ingest_db: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-18-01 proof (QA Probe 1, CONTROL-equivalent — the tier the suite lacked):
+    a REAL arq Worker, NOT a direct call. run_cron enqueues 'cron:scheduled_ingest'
+    as a normal job; run_job hands the coroutine the dict ctx; the legs enqueue and
+    drain; rows reach success; the status file publishes ok=true. Pre-fix, every
+    firing here failed every leg (dict ctx treated as the queue).
+
+    run_at_startup fires the cron once at boot; the hour/minute keep it from
+    re-firing inside the test window (calculate_next jumps to the next 04:00)."""
+    _patch_registry(monkeypatch, list(DAILY), fail=set())
+
+    worker = Worker(
+        functions=[run_collection],
+        cron_jobs=[cron(scheduled_ingest, hour=4, minute=0, run_at_startup=True)],
+        redis_settings=RedisSettings.from_dsn(_redis_dsn()),
+        handle_signals=False,
+        max_jobs=10,
+    )
+    task = asyncio.create_task(worker.async_run())
+    try:
+        status_path = tmp_path / INGEST_STATUS_FILE
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 60
+        while not status_path.exists():
+            if loop.time() > deadline:
+                pytest.fail("the cron firing never published a status file (60s)")
+            await asyncio.sleep(0.25)
+        status = _status_file(tmp_path)
+        assert status["ok"] is True, status["detail"]
+        for name in DAILY:
+            assert f"{name}=ok(5)" in status["detail"], status["detail"]
+        rows = await _sql(
+            ingest_db,
+            "SELECT connector, status::text AS status, trigger"
+            " FROM collection_run WHERE connector = ANY($1)",
+            list(DAILY),
+        )
+        assert {r["connector"] for r in rows} == set(DAILY)
+        for r in rows:
+            assert r["status"] == "success", dict(r)
+            assert r["trigger"] == "scheduled", dict(r)
+    finally:
+        await worker.close()  # waits for the running jobs to finish
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        # The firing completed cleanly — arq recorded no failed job.
+        assert worker.jobs_failed == 0
 
 
 # --------------------------------------------------------------------------- heartbeat
