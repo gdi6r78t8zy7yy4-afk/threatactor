@@ -168,14 +168,31 @@ def misp_configured() -> bool:
 # --------------------------------------------------------------------------- queue + runs
 
 
-async def _open_queue(
-    ctx: ArqRedis | None, settings: Settings
-) -> tuple[ArqRedis, bool]:
-    """arq always hands cron jobs their pool; a direct call (tests, manual runs)
-    builds a lazy client the same way the API lifespan does (main.py idiom).
-    Returns (queue, owns) — owns ⇒ the caller must aclose() it."""
-    if ctx is not None:
-        return ctx, False
+async def _open_queue(ctx: object | None, settings: Settings) -> tuple[ArqRedis, bool]:
+    """Resolve the queue seam across the THREE real call shapes (F-18-01).
+
+    (a) arq 0.28.0 runtime: run_cron ENQUEUES the cron as a normal job
+        (worker.py:754-767) and run_job passes a DICT ctx —
+        ``ctx = {**self.ctx, **job_ctx}`` (worker.py:582) — with the worker's
+        pool nested at ``ctx['redis']`` (worker.py:361). Reuse it (owns=False):
+        no extra connection churn per firing.
+    (b) None (direct call — tests, manual runs): build a lazy client via
+        ArqRedis.from_url exactly like the API lifespan does (owns=True).
+    (c) a ready ArqRedis (existing direct-call path): pass through (owns=False).
+
+    A dict ctx WITHOUT a usable pool degrades to (b) — the lazy client — rather
+    than failing every leg on a seam mismatch.
+    """
+    if isinstance(ctx, Mapping):
+        pool = ctx.get("redis")
+        if isinstance(pool, ArqRedis):
+            return pool, False
+        logger.warning(
+            "worker.ingest.arq_ctx_without_pool",
+            extra={"ctx_keys": sorted(str(k) for k in ctx)},
+        )
+    elif ctx is not None:
+        return cast("ArqRedis", ctx), False
     return cast("ArqRedis", ArqRedis.from_url(settings.redis_url)), True
 
 
@@ -337,9 +354,14 @@ async def scheduled_ingest(ctx: object | None) -> str:
     file. INGEST_ENABLED=false ⇒ no-op with no status file (the ops-status signal
     then WARNs 'not configured/running' — the opt-in-absent posture).
 
-    ctx: arq's cron contract passes the worker's pool (an ArqRedis) — typed `object`
-    to match arq's WorkerCoroutine protocol (its `dict` annotation is stale; the
-    maintain_partitions precedent), cast honestly at the queue seam.
+    ctx: arq 0.28.0's run_job hands cron coroutines a DICT — {'redis': <ArqRedis
+    pool>, 'job_id', 'job_try', 'enqueue_time', 'score'} (worker.py:582/:361/
+    :595; run_cron enqueues the cron as a normal job, :754-767). Typed `object`
+    per arq's WorkerCoroutine protocol; _open_queue resolves all three real
+    call shapes (arq dict / None direct-call / ArqRedis pass-through) —
+    F-18-01. The previous "arq passes the pool; the dict annotation is stale"
+    premise was FALSE for the shipped runtime — every leg failed with
+    AttributeError until this seam was fixed.
     """
     settings = get_settings()
     if not settings.ingest_enabled:
@@ -347,7 +369,7 @@ async def scheduled_ingest(ctx: object | None) -> str:
         return "ingest-disabled"
 
     engine = create_async_engine(settings.database_url)
-    queue, owns_queue = await _open_queue(cast("ArqRedis | None", ctx), settings)
+    queue, owns_queue = await _open_queue(ctx, settings)
     try:
         scheduled: dict[str, str] = {}
         tokens: list[str] = []
@@ -410,7 +432,7 @@ async def scheduled_ingest_attack(ctx: object | None) -> str:
         return "ingest-disabled"
 
     engine = create_async_engine(settings.database_url)
-    queue, owns_queue = await _open_queue(cast("ArqRedis | None", ctx), settings)
+    queue, owns_queue = await _open_queue(ctx, settings)
     try:
         pre = await _snapshot_techniques(engine)
         disposition, run_id = await _schedule_connector(engine, queue, ATTACK_CONNECTOR)

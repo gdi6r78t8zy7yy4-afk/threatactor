@@ -649,7 +649,7 @@ async def test_attack_weekly_failure_lands_in_status_file(
     assert "boom" in status["detail"]
 
 
-# --------------------------------------------------------------------------- F-18-01: the real arq ctx seam
+# --------------------------------------------------------------------------- arq ctx seam
 
 
 def _arq_ctx(pool: ArqRedis) -> dict[str, Any]:
