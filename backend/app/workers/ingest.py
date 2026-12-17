@@ -32,6 +32,13 @@ cron timeout strictly above the internal deadline, the internal deadline is the
 reachable, observable failure path and arq's kill is the far-out safety net — a
 firing killed at that layer still publishes ok=false (the jobs' CancelledError
 handler) instead of dying silently.
+
+Worker-slot budget (F-18-04): a cron job occupies ONE worker slot for its whole
+lifetime — the firing waits for the legs to drain before it returns. arq's default
+max_jobs=10 leaves ≥9 slots for the run_collection jobs a firing enqueues; at
+max_jobs=1 or 2 the waiting firing would starve the very runs it waits for (every
+firing → TIMEOUT). WorkerSettings pins max_jobs=10 explicitly so the assumption is
+visible and changeable deliberately: any change must keep max_jobs ≥ 2.
 """
 
 from __future__ import annotations

@@ -44,6 +44,13 @@ class WorkerSettings:
     """arq entry point — loaded by `arq app.workers.settings.WorkerSettings`."""
 
     functions = [noop_ping, run_collection]
+
+    # F-18-04: explicit so the slot budget is visible and changeable deliberately.
+    # The waiting ingest cron occupies ONE worker slot for its whole lifetime (it
+    # waits for the legs to drain before returning); the run_collection jobs it
+    # enqueues need the rest. arq's default is 10 (≥9 slots for the legs);
+    # max_jobs < 2 starves scheduled ingestion — every firing → TIMEOUT.
+    max_jobs = 10
     # KI-005 (P8-01): daily partition maintenance at 03:15 UTC — keeps audit_log and
     # collection_run ahead of the fixed window; idempotent, safe to re-run manually.
     # P9-07 (ADR-028 decision 5): daily scheduled ingestion + the weekly ATT&CK
