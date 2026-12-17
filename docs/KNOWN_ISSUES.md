@@ -187,7 +187,19 @@ dependencies (react-grid-layout, @xyflow/react, echarts). Backend work is unaffe
 full Phase 5 backend (P5-01..P5-04) shipped during the outage. No workaround attempted:
 pushing or installing through untrusted relays would violate provenance/security rules.
 
-## KI-020 — No automated backup schedule; RPO is manual-trigger only (Minor, MITIGATED 2026-12-14 — residual: off-host copies + alert wiring are operator duty)
+## KI-020 — No automated backup schedule; RPO is manual-trigger only (Minor, MITIGATED 2026-12-14 → off-host leg CLOSED 2026-12-16 by P9-04; alert-wiring leg remains operator duty per ADR-028 d4)
+
+P9-04 FOLLOWS (2026-12-16, PM gate pending): the off-host-copies residual is CLOSED — encrypted
+versioned restic replication of VERIFIED dumps to S3-compatible storage on a schedule (opt-in
+`--profile offhost`; only `.verified`-marked dumps whose checksum still matches are copied —
+"never claim a good copy that doesn't exist", pinned by test); copy freshness observable via
+`/dumps/last-copy-status.json {ok, ts, detail}`; restore-from-S3 proven end-to-end against a
+real S3-API target (SeaweedFS test stand-in — MinIO no longer anonymously pullable, verified;
+production S3 = config swap). Honest RPO now: local ≤ dump interval; off-host ≤ dump interval +
+replication interval (worst case ~48h at daily defaults; tighten BACKUP_OFFHOST_INTERVAL_SECONDS
+for ≤24h off-host). REMAINING RESIDUAL (unchanged): the monitoring hook must still be wired to
+an actual alerting system — ADR-028 decision 4 records the manual-check posture as a conscious
+launch decision with a revisit trigger (multi-operator / SLA / incident).
 
 FINAL STATE (P8-08, PM ACCEPT cec8c0f): capture automated via the opt-in `--profile backups`
 sidecar (P7-05) — atomic nightly dumps with sha256 sidecars — AND every capture is now
@@ -330,7 +342,15 @@ red runs went unnoticed until close-out. Recommendation: treat any cached-increm
 untrusted after config changes; if mypy/tsc staleness ever recurs, apply the same `--no…`
 treatment (verified clean today, so not changed preemptively).
 
-## KI-021 — BACKUP_KEEP_COUNT leading-zero values misparse (Minor, Open 2026-12-14 — non-blocking, fold into next scheduled-backup.sh touch)
+## KI-021 — BACKUP_KEEP_COUNT leading-zero values misparse (Minor, CLOSED 2026-12-16 — folded into P9-04)
+
+P9-04 FOLLOWS (2026-12-16): fixed red-first in the "next scheduled-backup.sh touch" this entry
+waited for — RED 51ff818 (pinning test: leading-zero `08`/`014`/`0078` must warn + disable
+pruning; pre-fix it reproduced the octal arithmetic syntax error) → GREEN afda8d2 (keep-count
+case pattern now accepts only `^[1-9][0-9]*$`; leading zeros, non-digits and empties are invalid
+→ pruning disabled with a warning; `*` → PRUNE=1; arithmetic only ever sees clean decimal).
+Verified under busybox ash. The same parsing discipline applies to the new BACKUP_OFFHOST_KEEP
+(pinned by test_offhost_keep_count_leading_zero_rejected).
 
 QA review 13 finding F-10 (re-review f3fbc96, dispositioned ACCEPT-as-recorded by PM cec8c0f):
 the F-03 validation accepts `014` (contains a nonzero digit → PRUNE=1) but `$((KEEP + 1))`

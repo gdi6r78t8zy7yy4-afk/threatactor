@@ -255,8 +255,11 @@ recording `ok=true`; the truncated copy was refused at the checksum gate — exi
 gate-neutered script). The monitoring hook above was exercised both ways: fresh `ok=true` status
 → `backup drill OK`, missing status file → `ALERT … sidecar down or never ran` (exit 1).
 
-**Honest residual scope:** dumps still live on a same-host volume — a disk loss takes source and
-dumps together, and off-host copies remain operator duty before this counts as disaster recovery.
+**Honest residual scope:** off-host copies are automated since P9-04 (off-host profile — see
+below), but they are OPT-IN: without that profile running, dumps still live on a same-host volume
+only — a disk loss takes source and dumps together. Alerting remains a manual-check posture
+(ADR-028 decision 4): nothing pages anyone when a capture, drill, or replication fails — the
+status files record it and the monitoring hook above is how you turn that into a page.
 Do not run two sidecars concurrently against the same `VERIFY_SCRATCH_DB` — their drills would
 disrupt each other's scratch database (fails loudly; scratch-only, never live data). The sidecar
 drill proves *restorability*; deeper content verification (per-table row counts +
@@ -264,22 +267,73 @@ md5 over ordered full-row text) stays available on demand via `scripts/backup-dr
 sidecar contract is pinned by `backend/tests/test_backup_sidecar.py` (real scripts, real sidecar
 container: success path, corrupt-dump refusal at the checksum gate, wrong-database refusal,
 scratch identity-guard refusals, prune pairing + orphan reaping, KEEP-count validation,
-capture/drill failure markers, JSON-parseable status file).
+capture/drill failure markers, JSON-parseable status file, KI-021 leading-zero keep-count
+rejection).
 
 ### RPO note — honest current state
 
-**Capture and per-capture restore verification are automated (P7-05 capture, P8-08 drill);
-off-host copies and alerting are not.** With the `backups` profile running, realistic RPO is
-≤ one dump interval and every kept dump has been checksum-verified and restored into a scratch
-database at capture time; without the profile, backups are manual-trigger only. Incident planning
-must assume: dumps exist only on the same host volume as the database, and nothing pages anyone
-when a capture or drill fails — `last-drill-status.json` records it, and the monitoring hook
-above is how you turn that into a page. Operators should still:
+**Capture, per-capture restore verification, and off-host replication are automated (P7-05
+capture, P8-08 drill, P9-04 off-host); ALERTING is not (ADR-028 decision 4 — manual-check
+posture at launch).** With the `backups` profile running, every kept dump is checksum-verified
+and restored into a scratch database at capture time. With the `offhost` profile ALSO running,
+verified dumps are replicated (restic, encrypted) to S3-compatible storage on
+`BACKUP_OFFHOST_INTERVAL_SECONDS` (default daily). **Honest RPO:** local dumps ≤ one dump
+interval; the OFF-HOST copy is the newest *replicated verified* dump, so off-host RPO ≤ dump
+interval + replication interval — worst case ~48h with both at daily defaults, typically ~24h
+when aligned. ADR-028's "≤24h" is the dump-stage bound; to guarantee ≤24h OFF-HOST, tighten
+`BACKUP_OFFHOST_INTERVAL_SECONDS` (e.g. 3600 → replication lag ≤1h; cost: storage/network/CPU).
+Without the profiles, backups are manual-trigger only. Incident planning must assume: nothing
+pages anyone when a capture, drill, or replication fails — `last-drill-status.json` and
+`last-copy-status.json` record it, and the monitoring hook above is how you turn that into a
+page (check both files; see the off-host section for the copy-status semantics). Operators
+should still:
 
 1. Run `scripts/backup-drill.sh <prod-db> KEEP_DUMP=1` (row-level content verification) before
    any schema migration or deploy — the sidecar drill proves restorability, not data fidelity;
 2. Treat kept dumps and `/dumps` as sensitive material (full intelligence data, TLP applies);
-3. Copy recent dumps off-host on whatever cadence the agreed RPO demands — nothing does this yet.
+3. Keep the off-host profile running in production (it is the disaster-recovery leg) and check
+   `last-copy-status.json` freshness alongside the drill status — a stale copy status means the
+   off-host leg is down even while local dumps keep succeeding.
+
+### Off-host replication (P9-04 — closes the KI-020 residual; folds KI-021)
+
+Encrypted, versioned restic copies of VERIFIED dumps to S3-compatible storage. The replicator
+copies only dumps carrying the `.verified` marker whose checksum STILL matches at copy time —
+a failed-verify dump is never replicated and never reported good ("never claim a good copy that
+doesn't exist", pinned by test).
+
+**Start (opt-in profile — plain `up` never starts it):**
+    docker compose --profile backups --profile offhost up -d
+
+**New .env vars:** `RESTIC_PASSWORD` (REQUIRED — fail-by-name at compose interpolation AND at
+script runtime; encrypts the restic repo: **KEY LOSS = REPO LOSS**; set a REAL secret before
+enabling offhost — the `.env.example` placeholder `change-me-…` is NOT a secret),
+`RESTIC_REPOSITORY` (e.g. `s3:http://seaweedfs:8333/<bucket>` for the test target, or your
+production S3 URL), `OFFHOST_S3_ACCESS_KEY`/`OFFHOST_S3_SECRET_KEY` (path-style:
+`OFFHOST_S3_FORCE_PATH_STYLE=true` for SeaweedFS/MinIO-class endpoints),
+`BACKUP_OFFHOST_KEEP=7`, `BACKUP_OFFHOST_INTERVAL_SECONDS=86400`, `OFFHOST_PRUNE=0`
+(forget runs with the validated keep count, never <1; prune is opt-in — the heavier operation).
+
+**Monitor:** `/dumps/last-copy-status.json` `{ok, ts, detail}` — sibling of the drill status
+file (P8-08 semantics untouched). `ok=true` strictly means a real restic backup succeeded;
+alert unless ok AND fresh (same hook pattern as the drill status).
+
+**Restore-from-S3 procedure (the acceptance proof, pinned by
+`test_restore_from_s3_produces_a_restorable_platform_database`):**
+`restic restore latest --target <dir>` → `pg_restore` into a fresh DB under the owner
+credential → verify platform proof (alembic_version + seeded content survives verbatim).
+
+**Rotation:** `restic key migrate` — never a silent re-init (the old repo's snapshots would be
+orphaned; key loss = repo loss).
+
+**Test target = SeaweedFS (P9-04 deviation, evidence-backed):** the brief named MinIO, but
+`minio/minio` is no longer anonymously pullable (Docker Hub repo deleted; quay.io 401 — verified
+2026-12-16 via `docker manifest inspect`, exit 1) and the project is archived/unmaintained.
+SeaweedFS (`chrislusf/seaweedfs:4.58`, digest-pinned, profile-gated, tmpfs-backed) is the test
+S3-API target — actively maintained, restic listed as a supported client. Production S3
+(Backblaze B2 / AWS S3 / Wasabi / self-hosted MinIO) = endpoint + credentials config swap; no
+code change. **CI:** the off-host suite uses the KI-026 skip pattern (skips remotely under
+service containers; runs in every local `make ci` integration tier).
 
 ### Failure modes worth recognising
 
