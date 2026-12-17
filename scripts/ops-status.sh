@@ -44,7 +44,8 @@
 #                             project `name: threatactors` + the backup-dumps volume)
 #   OPS_FRESHNESS_SECONDS     staleness window (default 172800 = 48h; see above)
 #   OPS_DISK_MIN_FREE_PCT     disk-headroom FAIL threshold (default 10 — fails when df's
-#                             used capacity ≥ 100 − this, i.e. fewer than N% free)
+#                             used capacity ≥ 100 − this, i.e. fewer than N% free;
+#                             0 = never fail the disk check; no leading zeros — KI-021)
 #   OPS_DISK_TARGET           df target override (default resolution: docker's root dir
 #                             when host-visible (Linux); else /System/Volumes/Data on
 #                             macOS Docker Desktop — the DATA volume, where the VM disk
@@ -99,6 +100,9 @@ esac
 OPS_DISK_MIN_FREE_PCT=${OPS_DISK_MIN_FREE_PCT:-10}
 case "$OPS_DISK_MIN_FREE_PCT" in
   '' | *[!0-9]*) warn_default OPS_DISK_MIN_FREE_PCT "$OPS_DISK_MIN_FREE_PCT" 10; OPS_DISK_MIN_FREE_PCT=10 ;;
+  0) ;;  # QA-17 F-05-01: unlike the other knobs, 0 is LEGITIMATE here — "never fail
+         # the disk check". The guard below must not reject it (pattern order matters).
+  0*) warn_default OPS_DISK_MIN_FREE_PCT "$OPS_DISK_MIN_FREE_PCT" 10; OPS_DISK_MIN_FREE_PCT=10 ;;  # KI-021: leading zero = octal-misparse hazard ("08" is fatal, "010" silently becomes 8)
 esac
 [ "$OPS_DISK_MIN_FREE_PCT" -le 100 ] || {
   warn_default OPS_DISK_MIN_FREE_PCT "$OPS_DISK_MIN_FREE_PCT" 10
