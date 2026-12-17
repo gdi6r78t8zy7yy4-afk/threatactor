@@ -861,9 +861,11 @@ def test_fake_ok_token_inside_detail_does_not_mask_failed_leg(
     status_dir = tmp_path / "status"
     status_dir.mkdir()
     fresh = (datetime.now(UTC) - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    (status_dir / DRILL_FILE).write_text(
-        f'{{"ok": false, "ts": "{fresh}", "detail": "tampered marker ok-true {{"ok": true}} inside"}}\n'
+    payload = (
+        f'{{"ok": false, "ts": "{fresh}", "detail": '
+        f'"tampered marker ok-true {{"ok": true}} inside"}}\n'
     )
+    (status_dir / DRILL_FILE).write_text(payload)
     (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
 
     proc = _run(
