@@ -11,7 +11,7 @@ TEST_PG_PORT   := $(or $(TEST_PG_PORT),15432)
 TEST_REDIS_PORT := $(or $(TEST_REDIS_PORT),16379)
 
 .DEFAULT_GOAL := help
-.PHONY: help api worker frontend migrate seed-demo prod-up prod-down proxy-smoke lint typecheck test test-unit test-integration \
+.PHONY: help api worker frontend migrate seed-demo prod-up prod-down proxy-smoke ops-status lint typecheck test test-unit test-integration \
         authz-matrix alembic-fresh worker-smoke security coverage-gate ci ci-down clean-cov help
 
 help: ## List targets
@@ -51,6 +51,9 @@ prod-down: ## Stop the production overlay (NEVER add -v on a prod host — ACME/
 
 proxy-smoke: ## Verify the TLS edge (redirect, TLS+headers, public-ports-only, KI-007 keying)
 	scripts/proxy-smoke.sh
+
+ops-status: ## One-command ops summary (drill/copy status, disk, cert, worker heartbeat, healthz)
+	scripts/ops-status.sh
 
 # --- gates (order mirrors ci.yml; each blocks on failure) ---------------------
 

@@ -392,6 +392,35 @@ api/postgres/redis stay 127.0.0.1-host-bound / compose-internal.
 - Known trade-off (recorded for hardening): the upstream Caddy image runs as root
   (no non-root user, /data root-owned); single-purpose and Docker-sandboxed.
 
+### Daily check (P9-05 — ops-status.sh)
+
+Run `scripts/ops-status.sh` from the repo root (host with docker + .env per .env.example;
+or `make ops-status`). Each line is `<signal> <PASS|WARN|FAIL> <detail>`; exit 0 = no FAIL.
+Interpretation: `drill-status`/`copy-status` WARN = the opt-in backup profiles aren't running —
+healthy-by-posture on a dev stack, but on a host where a profile IS expected, investigate
+(`docker compose --profile backups ps`, `docker compose logs backups`); FAIL = last run not ok,
+or stale beyond `OPS_FRESHNESS_SECONDS` (default 48h = 2× the daily interval — the same window
+as the monitoring hooks above; tune both sides via the shared knob). `disk-headroom` FAIL = the
+filesystem backing docker's data is below `OPS_DISK_MIN_FREE_PCT` (default 10) free — prune
+images/volumes before the sidecar's dumps fail to write. `cert-expiry` WARN = no prod edge
+running (dev); FAIL = the edge cert expires within `OPS_CERT_MIN_DAYS` (default 14).
+`worker-heartbeat` FAIL = `arq:queue:health-check` absent/expired — the worker is dead.
+`healthz` FAIL = api down or a dependency is down (readyz 503). The two RUNBOOK hooks above
+remain the cron-wired alert path (ADR-028 d4); this script ties them together for the manual
+daily check and the P9-08 rehearsal.
+
+### Backup-status endpoint (P9-05 — feeds the P9-05b widget)
+
+`GET /api/v1/ops/backup-status` — admin-only (401 unauth, 403 analyst/reader; denials audited
+by the shared role dependency; the GET itself is not audited — platform convention: audit-log
+covers state-changing actions). Returns `{drill: {state, ts, detail}, copy: {state, ts, detail},
+generated_at}` where state ∈ `ok | failed | stale | not-running`; `not-running` (200, never a
+500) = the status file is absent (profile opt-in). Both legs are independent: a `stale`/`failed`
+**copy** leg while drill stays `ok` is the sole signal that the off-host leg died (the PM's hard
+requirement — both files surfaced). Freshness window = `OPS_FRESHNESS_SECONDS` (default 172800
+= 48h), shared with `scripts/ops-status.sh`. The api container mounts the `backup-dumps` volume
+read-only at `/dumps`.
+
 ## User provisioning & access management (P9-06 — production path)
 
 The platform has no public registration. Provision accounts with the management CLI against
