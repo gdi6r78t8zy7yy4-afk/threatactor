@@ -52,7 +52,7 @@ prod-down: ## Stop the production overlay (NEVER add -v on a prod host — ACME/
 proxy-smoke: ## Verify the TLS edge (redirect, TLS+headers, public-ports-only, KI-007 keying)
 	scripts/proxy-smoke.sh
 
-ops-status: ## One-command ops summary (drill/copy status, disk, cert, worker heartbeat, healthz)
+ops-status: ## One-command ops summary (drill/copy status, ingest, disk, cert, worker heartbeat, healthz)
 	scripts/ops-status.sh
 
 # --- gates (order mirrors ci.yml; each blocks on failure) ---------------------

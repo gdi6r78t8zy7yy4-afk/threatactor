@@ -217,6 +217,19 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
+## KI-029 — One ingest-status signal fed by both ingestion crons; a dead weekly-only cron stays invisible on ops-status (Minor, Open 2026-12-17 — accepted residual, RunsPage is the cross-check)
+
+P9-07 disposition (orchestrator decision, 2026-12-17): the `ingest-status` ops signal is fed by
+both ingestion crons (daily KEV/NVD/EPSS/advisories + weekly ATT&CK pinned re-ingest), last
+writer wins — a dead WEEKLY-only cron keeps the file fresh via the daily firing, so ops-status
+stays PASS. Detection path for that case: RunsPage (no recent `mitre_attack` scheduled rows).
+Data impact ≈ zero while the ATT&CK pin is unchanged (the weekly job re-ingests the same
+release; version bumps are a manual ADR-level act per ADR-015, so a silently-dead weekly cron
+delays nothing actionable). A dedicated weekly-leg signal (separate status file or a per-leg
+detail field) is the clean fix if the cadence ever diverges or the pin becomes frequent —
+possible follow-up, not a launch blocker. Pinned semantics today: daily-leg failure → FAIL;
+stale beyond OPS_FRESHNESS_SECONDS (48h) → FAIL (dead-daily-cron case); absent → WARN (opt-in).
+
 ## KI-028 — Widget catalogue has no role column; admin-only widget visibility is client-side (Minor, Open 2026-12-17 — documented limitation, mitigations in place)
 
 P9-05b surfaced it: `widget_definition` (migration 0019) has no role/visibility column — the
