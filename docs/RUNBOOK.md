@@ -421,6 +421,20 @@ requirement — both files surfaced). Freshness window = `OPS_FRESHNESS_SECONDS`
 = 48h), shared with `scripts/ops-status.sh`. The api container mounts the `backup-dumps` volume
 read-only at `/dumps`.
 
+### Backup-status widget (P9-05b)
+
+Admins see a **Backup Status** card on the dashboard (`/`): the Drill (`last-drill-status.json`)
+and Off-host copy (`last-copy-status.json`) legs are always surfaced as independent rows — a
+`stale`/`failed` **copy** leg while drill stays `ok` is the dashboard-side signal that the
+off-host leg died (the P9-05 endpoint's hard requirement: both files, both legs). State colours
+follow the platform severity tokens with the state word always shown: `ok` green · `failed` red ·
+`stale` amber · `not-running` grey/neutral (opt-in profile absent — healthy-by-posture on a dev
+stack, never an error). Producer `detail` is shown verbatim. Refresh: 60s poll + refetch on
+window focus (daily cadence, 48h window). Admin-only: hidden and never fetched for non-admins
+(the endpoint 403s anyway). The widget is in the server catalogue (migration 0026 seeds
+`backup-status`) and renders as a standard grid tile; a pinned-card stopgap existed until that
+seed landed and steps aside automatically. Catalogue role-visibility residual: KI-028.
+
 ## User provisioning & access management (P9-06 — production path)
 
 The platform has no public registration. Provision accounts with the management CLI against

@@ -217,6 +217,20 @@ scheduled it. Worst-case data loss equals time since the last manual dump — po
 unbounded. Deliberately left open at P7 close-out rather than shipping half-automated infra;
 docs/RUNBOOK.md carries interim manual-cadence guidance. Surfaced during P7-03.
 
+## KI-028 — Widget catalogue has no role column; admin-only widget visibility is client-side (Minor, Open 2026-12-17 — documented limitation, mitigations in place)
+
+P9-05b surfaced it: `widget_definition` (migration 0019) has no role/visibility column — the
+catalogue at `GET /api/v1/widgets` serves every key to every reader+ role. The admin-only
+backup-status widget is therefore gated client-side: `ADMIN_ONLY_WIDGET_KEYS` hides it from
+non-admins (dropdown + default board), the widget body never fires the request for them
+(pinned by tests with msw call counters), and the endpoint itself is admin-only (403 — the
+server remains the authority). A hand-crafted layout tile for a non-admin could at worst show
+an empty card — unreachable via the UI. This is a pre-existing catalogue design (all four
+original widgets are reader-visible, so there was no precedent), not a P9-05b regression.
+Cleaner long-term mechanism: a backend role filter on the catalogue (or a `min_role` column)
+— future hardening candidate, not a launch blocker. Recorded so the next admin-only widget
+inherits the knowledge instead of rediscovering it.
+
 ## KI-027 — Bootstrap against a shared cluster leaves cluster-wide deps that block DROP ROLE (Minor, Open 2026-12-16 — documented operational caveat; cleanup recipe recorded)
 
 Found during P9-03 remediation verification: running `bootstrap_db_roles.py` against a SHARED
