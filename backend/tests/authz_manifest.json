@@ -173,6 +173,12 @@
     "reader": "allowed",
     "unauth": "deny_401"
   },
+  "GET /api/v1/ops/backup-status": {
+    "admin": "allowed",
+    "analyst": "deny_403",
+    "reader": "deny_403",
+    "unauth": "deny_401"
+  },
   "GET /api/v1/protected-scopes": {
     "admin": "allowed",
     "analyst": "allowed",

@@ -1,0 +1,704 @@
+"""P9-05 scripts/ops-status.sh — one-command ops summary verdict logic (unit tier).
+
+No services required: the script's status-file reads, freshness math, verdict lines and
+exit codes run REAL — fixture status files via the OPS_STATUS_DIR override, real `df`,
+real `curl` against a local HTTP server (and a closed port for the unreachable case).
+
+Honest stubbing note (P8-08 lesson — prefer real, justify stubs): the docker-dependent
+infrastructure is stubbed with PATH shims, because the unit tier has no compose stack:
+  * `docker`  — volume inspect / compose run / compose exec / compose ps / info, driven
+                by STUB_* env vars the test sets;
+  * `openssl` — cert fetch + -checkend verdict (no real TLS endpoint here);
+  * `df`      — ONLY in the injected-low-disk test (the healthy path uses real df).
+What is stubbed is the INFRASTRUCTURE OUTPUT, never the script's logic: parsing, the
+48h freshness window, WARN-vs-FAIL semantics and exit codes are all real. Live evidence
+against the real dev stack (real redis heartbeat, real volume) is the RUNBOOK daily-check
+run recorded in the task report — the integration evidence lives there, not here.
+
+Pinned contract (acceptance): exit 0 = no FAIL (WARN for opt-in-absent signals never
+fails); any FAIL ⇒ non-zero; every signal emits exactly one grep-able verdict line;
+freshness window behaviour (default 48h + OPS_FRESHNESS_SECONDS override); missing-file
+handling (WARN not-running, malformed FAIL).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "scripts" / "ops-status.sh"
+
+SIGNALS = (
+    "drill-status",
+    "copy-status",
+    "disk-headroom",
+    "cert-expiry",
+    "worker-heartbeat",
+    "healthz",
+)
+VERDICT_RE = re.compile(r"^(?P<signal>[a-z-]+) (?P<verdict>PASS|WARN|FAIL) (?P<detail>.*)$")
+DRILL_FILE = "last-drill-status.json"
+COPY_FILE = "last-copy-status.json"
+
+
+# --------------------------------------------------------------------------- stub harness
+
+
+_DOCKER_STUB = """\
+#!/bin/sh
+# Test stub for docker (P9-05 ops-status.sh tests). Behaviour is driven by STUB_* env
+# vars; anything unrecognised fails loudly so the script can never pass on a typo.
+case "$1" in
+  volume)
+    if [ -n "${STUB_MOUNTPOINT:-}" ]; then echo "$STUB_MOUNTPOINT"; exit 0; fi
+    exit 1
+    ;;
+  info)
+    echo "${STUB_DOCKER_ROOT:-/nonexistent-stub-root}"
+    exit 0
+    ;;
+  compose)
+    shift
+    skip=0
+    sub=""
+    for a in "$@"; do
+      if [ "$skip" = 1 ]; then skip=0; continue; fi
+      case "$a" in
+        -f) skip=1 ;;
+        run|exec|ps) sub="$a"; break ;;
+      esac
+    done
+    case "$sub" in
+      run)
+        case "${STUB_RUN_MODE:-missing}" in
+          missing) exit 42 ;;
+          error) echo "stub-docker: compose run failed" >&2; exit 1 ;;
+          *) printf '%s\\n' "${STUB_RUN_CONTENT:-}"; exit 0 ;;
+        esac
+        ;;
+      exec)
+        [ "${STUB_REDIS_DOWN:-0}" = 1 ] && exit 1
+        printf '%s\\n' "${STUB_HEARTBEAT_TTL:--2}"
+        exit 0
+        ;;
+      ps)
+        [ "${STUB_EDGE_RUNNING:-0}" = 1 ] && echo "proxy"
+        exit 0
+        ;;
+    esac
+    ;;
+esac
+echo "stub-docker: unexpected invocation: $*" >&2
+exit 1
+"""
+
+_OPENSSL_STUB = """\
+#!/bin/sh
+# Test stub for openssl (P9-05). STUB_CERT_MODE: absent (no cert served) | present
+# (valid beyond the window) | expiring (fails -checkend).
+case "$1" in
+  s_client)
+    [ "${STUB_CERT_MODE:-absent}" = absent ] && exit 1
+    ;;
+  x509)
+    has_enddate=0
+    has_checkend=0
+    for a in "$@"; do
+      [ "$a" = "-enddate" ] && has_enddate=1
+      [ "$a" = "-checkend" ] && has_checkend=1
+    done
+    if [ "$has_checkend" = 1 ]; then
+      [ "${STUB_CERT_MODE:-absent}" = expiring ] && exit 1
+      exit 0
+    fi
+    if [ "$has_enddate" = 1 ]; then
+      echo "notAfter=Dec 17 00:00:00 2099 GMT"
+      exit 0
+    fi
+    ;;
+esac
+printf '-----BEGIN CERTIFICATE-----\\nMIISTUB\\n-----END CERTIFICATE-----\\n'
+"""
+
+_DF_STUB = """\
+#!/bin/sh
+# Test stub for df — P9-05 injected disk failure only (STUB_DF_MODE=low). The healthy
+# path deliberately uses REAL df (no stub on PATH), so threshold parsing is exercised
+# against real df output too.
+if [ "${STUB_DF_MODE:-}" != low ]; then
+  echo "stub-df: unexpected (tests must set STUB_DF_MODE=low when the stub is on PATH)" >&2
+  exit 1
+fi
+echo "Filesystem     1024-blocks     Used Available Capacity Mounted on"
+echo "stub-fs        100000000  95000000   5000000      95% /"
+"""
+
+
+def _write_stub(bin_dir: Path, name: str, body: str) -> None:
+    path = bin_dir / name
+    path.write_text(body)
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def stub_bin(tmp_path: Path) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_stub(bin_dir, "docker", _DOCKER_STUB)
+    return bin_dir
+
+
+def _run(
+    stub_bin: Path,
+    status_dir: Path | None,
+    *,
+    openssl_stub: bool = False,
+    df_stub: bool = False,
+    env_extra: dict[str, str] | None = None,
+    timeout: int = 90,
+) -> subprocess.CompletedProcess[str]:
+    """Run the REAL script with a minimal, explicit env (no ambient leakage)."""
+    bin_dir = stub_bin
+    if openssl_stub:
+        _write_stub(bin_dir, "openssl", _OPENSSL_STUB)
+    if df_stub:
+        _write_stub(bin_dir, "df", _DF_STUB)
+    env: dict[str, str] = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "LC_ALL": "C",
+    }
+    if status_dir is not None:
+        env["OPS_STATUS_DIR"] = str(status_dir)
+    if env_extra:
+        env.update(env_extra)
+    return subprocess.run(
+        [str(SCRIPT)], env=env, capture_output=True, text=True, timeout=timeout, cwd=REPO_ROOT
+    )
+
+
+def _status_line(ok: bool, age_seconds: float, detail: str) -> str:
+    ts = datetime.now(timezone.utc) - timedelta(seconds=age_seconds)
+    return (
+        '{"ok": %s, "ts": "%s", "detail": "%s"}\n'
+        % ("true" if ok else "false", ts.strftime("%Y-%m-%dT%H:%M:%SZ"), detail)
+    )
+
+
+def _healthy_env(tmp_path: Path) -> dict[str, str]:
+    """Env for a fully-healthy run (every signal PASS or opt-in WARN)."""
+    return {
+        "STUB_DOCKER_ROOT": str(tmp_path),  # host-visible dir ⇒ real df on a real fs
+        "STUB_HEARTBEAT_TTL": "882",  # worker heartbeat fresh
+        # STUB_EDGE_RUNNING unset ⇒ edge absent ⇒ cert signal WARN (opt-in posture)
+    }
+
+
+# --------------------------------------------------------------------------- healthz server
+
+
+class _HealthHandler(BaseHTTPRequestHandler):
+    readyz_code = 200
+
+    def do_GET(self) -> None:  # noqa: N802 — stdlib API
+        code = self.readyz_code if self.path.endswith("/readyz") else 200
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:  # silence
+        pass
+
+
+@pytest.fixture
+def health_base() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def _closed_port_base() -> str:
+    """A port nothing listens on (bind-then-close): curl must fail to connect."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{s.getsockname()[1]}"
+
+
+def _verdicts(output: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for line in output.splitlines():
+        m = VERDICT_RE.match(line)
+        if m:
+            found[m["signal"]] = m["verdict"]
+    return found
+
+
+# --------------------------------------------------------------------------- contract tests
+
+
+def test_script_present_executable_posix_sh() -> None:
+    assert SCRIPT.is_file(), "scripts/ops-status.sh must exist (P9-05 deliverable)"
+    assert os.access(SCRIPT, os.X_OK), "scripts/ops-status.sh must be executable"
+    assert SCRIPT.read_text().startswith("#!/bin/sh"), "POSIX sh, matching the other scripts"
+
+
+def test_all_healthy_exits_zero(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "capture verified"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 120, "copy is up to date"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "PASS"
+    assert verdicts["copy-status"] == "PASS"
+    assert verdicts["disk-headroom"] == "PASS"
+    assert verdicts["worker-heartbeat"] == "PASS"
+    assert verdicts["healthz"] == "PASS"
+    # Edge absent on a dev stack ⇒ WARN, never FAIL (opt-in posture).
+    assert verdicts["cert-expiry"] == "WARN"
+    assert "FAIL" not in proc.stdout
+
+
+def test_missing_status_files_warn_and_still_exit_zero(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()  # empty: neither opt-in profile ran
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 0, (
+        f"opt-in-absent signals must NOT fail the run (dev stack is healthy-by-posture):\n"
+        f"{proc.stdout}{proc.stderr}"
+    )
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "WARN"
+    assert verdicts["copy-status"] == "WARN"
+    assert "not running" in proc.stdout.lower()
+
+
+def test_drill_ok_false_is_fail_with_detail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(
+        _status_line(False, 30, "drill failed for x.dump - restore not proven")
+    )
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "up to date"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "FAIL"
+    assert "restore not proven" in proc.stdout  # producer detail surfaces
+    assert verdicts["copy-status"] == "PASS"  # legs are independent
+
+
+def test_copy_stale_beyond_default_window_is_fail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "capture verified"))
+    # 72h old with the default 48h window (172800s — RUNBOOK hook convention).
+    (status_dir / COPY_FILE).write_text(_status_line(True, 72 * 3600, "copy is up to date"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["copy-status"] == "FAIL"
+    assert "stale" in proc.stdout.lower()
+    assert verdicts["drill-status"] == "PASS"
+
+
+def test_freshness_window_env_override(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # OPS_FRESHNESS_SECONDS is the shared knob (same name/default as the api endpoint's
+    # setting — RUNBOOK "tune to 2× your interval"). 120s window: 300s old ⇒ stale,
+    # 60s old ⇒ fresh.
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    env = {**_healthy_env(tmp_path), "OPS_API_BASE": health_base, "OPS_FRESHNESS_SECONDS": "120"}
+
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 300, "capture verified"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "up to date"))
+    proc = _run(stub_bin, status_dir, env_extra=env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["drill-status"] == "FAIL"
+    assert "stale" in proc.stdout.lower()
+
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "capture verified"))
+    proc = _run(stub_bin, status_dir, env_extra=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["drill-status"] == "PASS"
+
+
+def test_malformed_status_file_is_fail_not_crash(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text("not json at all")
+    (status_dir / COPY_FILE).write_text("")  # empty file: also malformed, also FAIL
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+
+    # A malformed file must FAIL loudly but the script must still complete ALL signals.
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "FAIL"
+    assert verdicts["copy-status"] == "FAIL"
+    assert len(verdicts) == len(SIGNALS), f"all six signals must still report: {verdicts}"
+
+
+def test_low_disk_is_fail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        df_stub=True,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            "STUB_DF_MODE": "low",
+            "OPS_DISK_MIN_FREE_PCT": "10",
+        },
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["disk-headroom"] == "FAIL"
+    assert "95%" in proc.stdout or "5%" in proc.stdout  # the injected numbers surface
+
+
+def test_cert_expiring_soon_is_fail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        openssl_stub=True,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            "STUB_EDGE_RUNNING": "1",
+            "STUB_CERT_MODE": "expiring",
+            "OPS_CERT_MIN_DAYS": "14",
+        },
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["cert-expiry"] == "FAIL"
+
+
+def test_cert_valid_is_pass_when_edge_running(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        openssl_stub=True,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            "STUB_EDGE_RUNNING": "1",
+            "STUB_CERT_MODE": "present",
+        },
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["cert-expiry"] == "PASS"
+
+
+def test_missing_heartbeat_is_fail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            "STUB_HEARTBEAT_TTL": "-2",  # arq:queue:health-check absent ⇒ worker dead
+        },
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["worker-heartbeat"] == "FAIL"
+    assert "arq:queue:health-check" in proc.stdout  # names the real key (P9-05 probe)
+
+
+def test_redis_down_is_fail_for_heartbeat(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            "STUB_REDIS_DOWN": "1",
+        },
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["worker-heartbeat"] == "FAIL"
+
+
+def test_api_unreachable_is_fail(
+    stub_bin: Path, tmp_path: Path
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": _closed_port_base()},
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["healthz"] == "FAIL"
+
+
+def test_readyz_503_is_fail(
+    stub_bin: Path, tmp_path: Path
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _HealthHandler)
+    _HealthHandler.readyz_code = 503
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        proc = _run(
+            stub_bin,
+            status_dir,
+            env_extra={
+                **_healthy_env(tmp_path),
+                "OPS_API_BASE": f"http://127.0.0.1:{server.server_address[1]}",
+            },
+        )
+    finally:
+        _HealthHandler.readyz_code = 200
+        server.shutdown()
+        server.server_close()
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["healthz"] == "FAIL"
+    assert "503" in proc.stdout
+
+
+def test_verdict_lines_are_greppable_and_summary_matches(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    # copy file absent ⇒ WARN — the grep contract must hold for WARN too.
+
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={**_healthy_env(tmp_path), "OPS_API_BASE": health_base},
+    )
+    out = proc.stdout
+    verdicts = _verdicts(out)
+
+    # Exactly one verdict line per signal, nothing else masquerading as one.
+    assert set(verdicts) == set(SIGNALS), verdicts
+    # The RUNBOOK daily-check / P9-08 grep contract: verdicts are findable by token.
+    assert len(re.findall(r"^drill-status PASS ", out, re.M)) == 1
+    assert len(re.findall(r"^copy-status WARN ", out, re.M)) == 1
+    assert len(re.findall(r"^healthz PASS ", out, re.M)) == 1
+    # Summary line present and its counts match the verdict lines.
+    summary = [ln for ln in out.splitlines() if ln.startswith("summary:")]
+    assert summary, f"summary line missing:\n{out}"
+    n_pass = sum(1 for v in verdicts.values() if v == "PASS")
+    n_warn = sum(1 for v in verdicts.values() if v == "WARN")
+    n_fail = sum(1 for v in verdicts.values() if v == "FAIL")
+    assert f"{n_pass} PASS" in summary[0]
+    assert f"{n_warn} WARN" in summary[0]
+    assert f"{n_fail} FAIL" in summary[0]
+    # Exit-code semantics pinned both ways: no FAIL ⇒ 0 (WARN must not fail the run).
+    assert proc.returncode == 0
+    # And the FAIL-grep equivalence: a FAIL line exists ⟺ non-zero exit.
+    fail_grep = subprocess.run(
+        ["grep", "-q", " FAIL "], input=out, capture_output=True, text=True
+    )
+    assert (fail_grep.returncode == 0) == (proc.returncode != 0)
+
+
+def test_status_file_read_via_compose_run_fallback(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # No OPS_STATUS_DIR and no host-readable mountpoint (macOS posture): the script must
+    # fall back to the RUNBOOK drill-hook pattern (compose run backups cat). STUB_RUN_MODE
+    # serves the file content; exit 42 from the stub means "file absent in container".
+    (tmp_path / "vol").mkdir()
+    env = {
+        **_healthy_env(tmp_path),
+        "OPS_API_BASE": health_base,
+        "STUB_MOUNTPOINT": "/nonexistent-mac-style-mountpoint",
+        "STUB_RUN_MODE": "ok",
+        "STUB_RUN_CONTENT": _status_line(True, 60, "capture verified").rstrip("\n"),
+    }
+    # Both legs read the same stubbed content — pins that the fallback path is used at
+    # all and its verdict logic is identical to the direct-read path.
+    proc = _run(stub_bin, None, env_extra=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "PASS"
+    assert verdicts["copy-status"] == "PASS"
+
+    # ...and the absent-file case through the fallback: exit 42 ⇒ WARN not-running.
+    proc = _run(stub_bin, None, env_extra={**env, "STUB_RUN_MODE": "missing"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "WARN"
+    assert verdicts["copy-status"] == "WARN"
+
+
+def test_status_file_read_error_via_compose_run_is_fail(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # A compose-run failure that is NOT "file absent" (docker problem) must FAIL loudly —
+    # never masquerade as the benign opt-in-absent WARN.
+    env = {
+        **_healthy_env(tmp_path),
+        "OPS_API_BASE": health_base,
+        "STUB_MOUNTPOINT": "/nonexistent-mac-style-mountpoint",
+        "STUB_RUN_MODE": "error",
+    }
+    proc = _run(stub_bin, None, env_extra=env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    verdicts = _verdicts(proc.stdout)
+    assert verdicts["drill-status"] == "FAIL"
+    assert verdicts["copy-status"] == "FAIL"
+
+
+def test_default_window_is_48h_documented_convention(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # Pin the DEFAULT freshness window = 172800s (48h = 2× the daily interval — the
+    # RUNBOOK hook convention the script must reuse, not reinvent). A ts just inside
+    # 48h passes; just outside fails — no env override involved.
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    env = {**_healthy_env(tmp_path), "OPS_API_BASE": health_base}
+
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 47 * 3600, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+    proc = _run(stub_bin, status_dir, env_extra=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["drill-status"] == "PASS"
+
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 49 * 3600, "ok"))
+    proc = _run(stub_bin, status_dir, env_extra=env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _verdicts(proc.stdout)["drill-status"] == "FAIL"
+
+
+def test_script_does_not_leak_secrets_or_passwords(
+    stub_bin: Path, tmp_path: Path, health_base: str
+) -> None:
+    # Security rule (AGENTS.md §6): the redis probe must never put the password on a
+    # command line. The script talks to redis through the container's REDISCLI_AUTH
+    # (compose env), so no password appears in its invocations. Pin: running with a
+    # canary REDIS_PASSWORD in the env must never echo it.
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    (status_dir / DRILL_FILE).write_text(_status_line(True, 60, "ok"))
+    (status_dir / COPY_FILE).write_text(_status_line(True, 60, "ok"))
+
+    canary = "CANARY-DO-NOT-LEAK-9f3a"
+    proc = _run(
+        stub_bin,
+        status_dir,
+        env_extra={
+            **_healthy_env(tmp_path),
+            "OPS_API_BASE": health_base,
+            "REDIS_PASSWORD": canary,
+        },
+    )
+    assert canary not in proc.stdout
+    assert canary not in proc.stderr
+    # The heartbeat command itself is issued without -a/--pass flags (source-level pin).
+    source = SCRIPT.read_text()
+    assert "redis-cli -a" not in source and "redis-cli --pass" not in source
