@@ -29,7 +29,11 @@
 #      as the benign opt-in case).
 # Parsing follows the RUNBOOK hooks' grep/sed convention over the producers' fixed
 # {ok, ts, detail} format (scheduled-backup.sh / offhost-replicate.sh write exactly
-# that shape; detail is printable-ASCII-restricted by both producers).
+# that shape; detail is printable-ASCII-restricted by both producers). QA-17 F-05-04
+# hardening: the ok verdict is anchored to the file's first-line top-level "ok" field
+# (a token buried in detail can never flip it), and a DIRECTORY where a status file
+# should be is a read error (FAIL) — never the benign opt-in-absent WARN. Both match
+# what GET /api/v1/ops/backup-status reports for the same inputs.
 #
 # FRESHNESS WINDOW — REUSED CONVENTION, NOT INVENTED: default 172800s = 48h = 2× the
 # daily BACKUP_INTERVAL_SECONDS / BACKUP_OFFHOST_INTERVAL_SECONDS, the RUNBOOK
@@ -188,6 +192,11 @@ read_status_file() { # $1=filename
       if STATUS_CONTENT=$(cat "$p" 2>/dev/null); then
         STATUS_STATE=present
       fi
+    elif [ -d "$p" ]; then
+      # QA-17 F-05-04(1): a DIRECTORY where a status file should be is a read error —
+      # never the benign opt-in-absent WARN (the endpoint maps IsADirectoryError to
+      # `failed`; the script must not diverge from it).
+      STATUS_STATE=error
     else
       STATUS_STATE=absent
     fi
@@ -205,14 +214,18 @@ read_status_file() { # $1=filename
 
   # (3) one-off container read — the RUNBOOK drill-hook pattern (the only path that
   # works on Docker Desktop, where the mountpoint is inside the VM). Exit 42 = the
-  # file is genuinely absent in the volume; anything else is a read/docker failure and
-  # must FAIL loudly — never masquerade as the benign opt-in-absent case.
+  # file is genuinely absent in the volume; exit 43 = a DIRECTORY sits where the file
+  # should be (QA-17 F-05-04(1) — a read error, not the benign absent case); anything
+  # else is a read/docker failure. All non-42/0 failures must FAIL loudly — never
+  # masquerade as the benign opt-in-absent case.
   if out=$(docker compose run --rm --no-deps backups sh -c \
-    "if [ -f /dumps/$name ]; then cat /dumps/$name; else exit 42; fi" 2>/dev/null); then
+    "if [ -f /dumps/$name ]; then cat /dumps/$name; elif [ -d /dumps/$name ]; then exit 43; else exit 42; fi" 2>/dev/null); then
     STATUS_CONTENT=$out
     STATUS_STATE=present
   else
     rc=$?
+    # rc 42 ⇒ absent; every other failure (incl. 43 = directory-where-file-should-be)
+    # leaves STATUS_STATE at its initial `error`.
     if [ "$rc" -eq 42 ]; then
       STATUS_STATE=absent
     fi
@@ -237,12 +250,18 @@ leg_verdict() { # $1=signal  $2=filename  $3=leg label (drill|copy)
     emit "$1" FAIL "$2 is empty — status file malformed"
     return
   fi
-  if ! printf '%s' "$content" | grep -Eq '"ok"[[:space:]]*:'; then
+  # QA-17 F-05-04(2): the verdict must come from the file's ACTUAL top-level ok field,
+  # not from an `"ok": true` token anywhere in the content (a tampered/corrupt file
+  # could otherwise mask a failed leg). The producers' fixed byte-shape
+  # (printf '{"ok": %s, "ts": ...') puts ok at the head of the FIRST line, so anchor
+  # both checks to that position.
+  first_line=$(printf '%s' "$content" | head -n 1)
+  if ! printf '%s' "$first_line" | grep -Eq '"ok"[[:space:]]*:'; then
     emit "$1" FAIL "$2 is not a status file (no ok field) — malformed"
     return
   fi
   detail=$(printf '%s' "$content" | sed -n 's/.*"detail"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-  if ! printf '%s' "$content" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
+  if ! printf '%s' "$first_line" | grep -Eq '^[[:space:]]*\{[[:space:]]*"ok"[[:space:]]*:[[:space:]]*true'; then
     emit "$1" FAIL "last $3 run NOT ok — ${detail:-no detail recorded}"
     return
   fi
