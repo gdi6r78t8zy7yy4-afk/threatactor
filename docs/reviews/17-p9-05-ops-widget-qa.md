@@ -337,3 +337,193 @@ documented contract and the KI-021 discipline this wave claims to have applied.*
 belong to the implementing engineer; the remediation path is one line of knob validation + one
 KI-021-style pinning test (plus the optional Minor folds in §PM must-weigh item 1). Re-review on
 the remediation commit will be quick — everything else in this review stands.
+
+---
+
+# Scoped re-review (remediation) — 2026-12-17, same independent reviewer (fresh session)
+
+Choice of record: **appended here, review-15 precedent** — the finding's full history (original
+REJECT + remediation verification + final verdict) stays in one document.
+
+Scope: the 7 remediation commits after my REJECT (`7028712`): F-05-01 red `4e76413` → green
+`0441cfb`; F-05-04 red `4f93bef` → green `876bf2e`; F-05-02/03(/05) red `df79322` → green
+`6fff0d1`; lint `1252ae9`; doc fold `079e5a1`. Pinned at `079e5a1`. Method: re-execute, don't
+trust — every red re-run in a worktree AT its red commit, every attack that produced a finding
+re-run live (script suite on a real scratch compose project, endpoint attacks on the real
+`_read_leg` + suite, knobs on the dev stack), mutation test on the one no-red-phase pin, full
+regressions with echoed exit codes (KI-018: pipestatus for piped runs). Implementation and shared
+docs read-only to me. All scratch artifacts removed (2 worktrees, scratch compose project +
+volumes); dev + test stacks left as found (all healthy, dev `/dumps` verified empty, no users
+created this round).
+
+## Commit-chain verification (TDD order + red honesty + scope)
+
+- Chronology verified via git log: `4e76413`→`0441cfb`→`4f93bef`→`876bf2e`→`df79322`→`6fff0d1`→
+  `1252ae9`→`079e5a1` — every red precedes its green.
+- `git show --stat` on each red: test-only (+83 / +97 / +87, all in the two ops test files).
+- `1252ae9` verified formatting-only (one fixture line wrapped into a `payload` var, string
+  content identical); `079e5a1` verified docs-only (TASKS.md + TEST_RESULTS.md, caveats stated
+  plainly incl. the stub weakness).
+- The 7 commits touch ONLY: `scripts/ops-status.sh`, `backend/app/api/v1/ops.py`, the two ops
+  test files, `docs/TASKS.md`, `docs/TEST_RESULTS.md`. **No migration change** — 0026/KI-028
+  untouched, review-17's round-trip + ratification stands as-is (not re-run, per brief).
+- gitleaks on `7028712..HEAD`: no leaks, exit 0.
+
+## Per-finding verdicts
+
+### F-05-01 (Major, `OPS_DISK_MIN_FREE_PCT` leading-zero guard) — **CLOSED**
+
+- **Red re-run at `4e76413`** (worktree, main venv — the test file resolves the script via
+  `__file__`, imports no app code): `08`/`09`/`018` fail with `assert 2 == 6` — the script dies
+  after 2 of 6 signal lines, the EXACT crash class of my finding (not a different error); `010`
+  completes but emits no warning (the silent-octal-misparse class); the zero-legitimate over-fix
+  guard passes pre-fix BY DESIGN (it is a guard against the fix breaking `0`, not a red).
+- **Green source** (`0441cfb`): case-arm order verified — `0)` (legitimate never-fail, no-op,
+  comment records why) PRECEDES `0*)` (KI-021 reject → `warn_default` → 10). Non-numeric arm
+  unchanged. Header knob doc updated.
+- **Live re-run on the dev stack** (caveat 3 discharged both ways): `=0` → disk PASS "fails below
+  0% free", NO warning, exit 0 (legitimate never-fail preserved); `=08`/`=09`/`=018`/`=010`/`=abc`
+  → `WARNING — OPS_DISK_MIN_FREE_PCT='…' invalid; using default '10'`, all six signal lines +
+  summary, verdict text reports "fails below 10% free" (never the typo'd token), exit 1 (the disk
+  FAIL is real — 7% free on the data volume); `=10` → normal, no warning. Default run: six lines +
+  summary 2P/3W/1F, exit 1.
+
+### F-05-02 (RecursionError → 500) — **CLOSED**
+
+- **Red re-run at `df79322`**: `test_deeply_nested_json_is_failed_not_500` fails pre-fix with
+  `RecursionError: maximum recursion depth exceeded while decoding a JSON array` — the exact
+  F-05-02 class at the parse site.
+- **Green** (`6fff0d1`, `ops.py:116`): `except (ValueError, RecursionError)` with a comment
+  explaining why RecursionError is not a ValueError.
+- **My attacks re-run** (direct `_read_leg`): 30k-deep `[` (under the 64 KiB bound) → `failed`
+  "not valid JSON" + 160-char snippet — no 500; my original 200k-deep payload → the size bound
+  fires FIRST → `failed` "too large" — the vector is closed doubly (catch + bound).
+
+### F-05-03 (unbounded read + unbounded detail echo) — **CLOSED**
+
+- **Red re-run at `df79322`**: oversize test fails pre-fix (loaded + misreported), bounded-detail
+  test fails pre-fix (5000-char detail echoed full).
+- **Green source, all returns walked** (`ops.py:87-155`): read capped at `_MAX_STATUS_FILE_BYTES`
+  (64 KiB, `fh.read(limit + 1)` — oversize never loaded in full, never parsed, warning-logged);
+  `_bounded_detail` (160 chars + "... (truncated)") applied on the ok AND ok=false paths; the
+  malformed path was already bounded at 160; the remaining paths (not-running/unreadable/empty/
+  oversize/ts-None/stale) echo NO file content — "bounded on ALL paths" verified literally.
+- **My attacks re-run**: 5 MB detail → `failed` "too large" (was: 200-ok with the full 5,000,000-
+  char echo); 5000-char detail → ok, detail 175 chars; boundary exact: 160 chars unchanged, 161
+  chars truncated; ok=false path bounded too (9k detail → 175); file exactly at the bound is not
+  "too large".
+
+### F-05-04 (two script fail-open edges) — **CLOSED**
+
+- **Red re-run at `4f93bef`**: 3 of 4 new tests fail pre-fix — direct-path dir (WARN "absent"),
+  source pin (string absent), fake ok-token (`PASS`, "5 PASS, 0 FAIL" — the exact masking class).
+  The compose-run stub test passes both ways — the implementer's caveat #1, confirmed exactly as
+  they stated.
+- **Green source** (`876bf2e`): direct path gains the `-d` arm → `error`; compose-run fallback
+  `elif [ -d /dumps/$name ]; then exit 43; else exit 42` — 42 stays genuinely-absent, every other
+  rc (incl. 43) leaves state `error`; ok-detection anchored to the FIRST line's top-level field:
+  `^[[:space:]]*\{[[:space:]]*"ok"[[:space:]]*:[[:space:]]*true`.
+- **Battery (d) re-run against a REAL scratch compose project** (caveat 1 discharged — see below):
+  in-container command verified directly: dir → **rc=43**, genuinely-absent → **rc=42**; full
+  script: dir present → `drill-status FAIL cannot read … (docker/volume read failed…)` — FAIL, not
+  WARN, with the copy leg independent WARN; dir removed → `WARN absent` (benign case preserved);
+  tampered `{"ok": false, … "detail": "tampered marker {"ok": true} inside"}` → `drill-status
+  FAIL last drill run NOT ok` — the masked PASS is closed. The endpoint reports `failed` for both
+  tampered classes (review 17 divergence proof + suite pins) — script/endpoint now agree.
+- **Caveat-1 judgment**: the real path works end-to-end, so the stub's two-way pass is a
+  **test-design wart (Minor, non-blocking)**: the stub replaces `docker` wholesale, so the
+  in-container command string is never executed by that test — the source-level pin covers the
+  string (and fails pre-fix, re-verified), the direct-path test covers the behavior, and my live
+  re-run closes what the stub structurally cannot. Optional improvement (not required): a comment
+  on the stub test recording the limitation. One method note for the record: the script `cd`s to
+  REPO_ROOT (`ops-status.sh:90`), so scratch-project testing REQUIRES the `COMPOSE_FILE`
+  override (as review 17 did) — my first run without it silently used the dev compose and gave a
+  false WARN; caught, redone correctly.
+- Observation (NOT a finding): a tampered file whose first line literally begins `{"ok": true`
+  while a later top-level field says false would report ok under the documented first-line
+  convention (a JSON parser takes the last duplicate key) — pathological, unreachable from
+  producers, and the endpoint remains the authoritative surface.
+
+### F-05-05 (null-ts pin) — **CLOSED**
+
+- The pin asserts concrete behaviour: 200 + drill `failed` + "ts" in the detail + copy leg `ok`
+  (leg independence — the PM dual-file requirement). Not vacuous on inspection.
+- **No red phase** — stated plainly by the implementer (behaviour was already correct; I verified
+  it manually in review 17 and re-verified it in my attack re-run: `{"ok": true, "ts": null}` →
+  `failed`). Honest test-gap fold, exactly as review-16's F-04-01 precedent prescribes.
+- **Teeth proven by mutation**: in a scratch worktree at HEAD, neutering the `if ts is None:`
+  guard → exactly `test_null_ts_is_failed_and_legs_stay_independent` FAILS (1 failed / 15 passed,
+  exit 1). The pin would catch the regression it exists for. Mutant removed.
+
+## Caveat judgments (the implementer's four flags)
+
+1. **F-05-04 compose-run stub weakness — confirmed and graded.** The stub test passes both
+   pre- and post-fix (stub rc-43 already maps to the default error state; the real in-container
+   command never executes under the stub). The genuine red is the source pin (fails pre-fix —
+   re-verified) and the live battery-(d) re-run above (both edges hold on a real compose project).
+   Graded: Minor test-design wart, non-blocking; production behaviour proven correct live.
+2. **Large-detail behaviour change — ACCEPTABLE HARDENING, not a finding.** Rationale: (a) both
+   changed input classes (161 chars–64 KiB detail; >64 KiB file) are reachable only via
+   tampered/corrupt volumes — the producers cap detail at 300 bytes (`json_safe` head -c, verified
+   in review 17); (b) the direction is fail-closed and consistent with the anti-masking contract;
+   (c) the wire contract is unchanged — state enum and `{drill, copy, generated_at}` keys
+   identical, `schemas/ops.py` untouched, and the widget renders whatever string arrives as text
+   (frontend 94/94 re-run green; review-17 XSS posture unaffected); (d) the new behaviour is
+   suite-pinned (oversize + bounded-detail tests). Recorded nuance for the PM: a legitimate
+   producer detail of 161–300 bytes is now truncated at the endpoint echo (with an explicit
+   marker) — consistent with the malformed path's pre-existing 160-char convention; the script
+   (operator terminal) does not bound and is unaffected.
+3. **F-05-01 arm order — verified** in source (`0)` before `0*)`, with an explanatory comment) and
+   live (full knob matrix above, incl. the over-fix guard: `0` stays legitimate, no warning).
+4. **F-05-05 pin teeth — verified** by mutation (above): the pin fails when the behaviour it
+   pins is broken, passes when it is correct.
+
+## Regressions (my runs, exit codes echoed; pipestatus for piped runs per KI-018)
+
+```
+backend: pytest tests/test_ops_status_script.py -q                      → 28 passed, exit 0
+backend: POSTGRES_PORT=15432 REDIS_PORT=16379 pytest tests/test_ops_backup_status.py tests/test_dashboard.py -q
+                                                                          → 21 passed, exit 0 (16 + 5)
+backend: POSTGRES_PORT=15432 REDIS_PORT=16379 pytest tests/test_authz.py -q
+                                                                          → 323 passed, exit 0
+backend: pytest -q -m "not integration" --cov=app                        → 194 passed, exit 0 (185 + 9 new script tests)
+backend: POSTGRES_PORT=15432 REDIS_PORT=16379 pytest -q -m integration --cov=app
+                                                                          → 652 passed, exit 0 (2m23s) (648 + 4 new endpoint tests)
+backend: ruff check --no-cache app scripts tests                         → All checks passed!, exit 0
+backend: mypy                                                            → Success: no issues found in 85 source files, exit 0
+backend: bandit -c pyproject.toml -r app -q                              → exit 0 (comment-parse warnings only)
+frontend: npx vitest run                                                 → 94 passed (94), exit 0
+frontend: npx tsc -b                                                     → exit 0
+frontend: npm run lint (oxlint)                                          → exit 0
+gitleaks git --log-opts="7028712..HEAD"                                  → no leaks found, exit 0
+```
+
+Count arithmetic all reconciles: unit 185+9=194 (F-05-01 ×5 + F-05-04 ×4), integration 648+4=652
+(df79322), script 19+9=28, authz 323 unchanged, frontend 94 unchanged (backend-only remediation,
+as expected).
+
+## Live dev-stack checks (left as found)
+
+```
+./scripts/ops-status.sh                              → six lines + summary 2P/3W/1F, disk FAIL (7% free), exit 1
+OPS_DISK_MIN_FREE_PCT=0|08|09|018|010|10|abc         → full matrix as per F-05-01 section above
+SCRATCH compose project (postgres:16-alpine backups service, scratch volume, COMPOSE_FILE override):
+  in-container read: dir → rc 43; absent → rc 42     → both verified directly
+  script: dir present → drill FAIL "cannot read" (copy independent WARN)
+  script: dir removed → drill WARN absent
+  script: tampered ok=false + fake "ok": true token → drill FAIL "last drill run NOT ok"
+  → project + both volumes removed after; dev /dumps re-verified EMPTY; dev + test stacks healthy
+```
+
+## FINAL VERDICT — P9-05 wave: **ACCEPT**
+
+All five findings CLOSED with reproduced evidence: the Major (F-05-01) is fixed with the arm-order
+care my finding prescribed, its red re-proven at `4e76413` (crash-after-2-of-6 class), and the
+full knob matrix verified live; F-05-02/03 close the never-500 holes doubly (catch + bound) with
+my original attack payloads re-run; F-05-04's two fail-open edges are hardened and re-proven
+against a REAL scratch compose project (battery (d) re-run: dir → FAIL, absent → WARN, fake-token →
+FAIL); F-05-05's pin is mutation-proven to have teeth, with its no-red-phase status honestly
+stated. The implementer's two behavioural caveats are graded acceptable (stub wart = Minor
+observation; large-detail truncation = sound fail-closed hardening with the wire contract intact).
+Regressions fully green with counts reconciling; gates clean; no secrets; migrations untouched.
+No new findings. The wave is acceptance-ready for PM review.
