@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "./server";
 import { renderApp, u } from "./utils";
 import { useSession } from "../src/auth/session";
+import type { WidgetDef } from "../src/api/dashboard";
 import { screen, within } from "@testing-library/react";
 
 // P9-05b backup-status widget contract (red-first): the admin-only UI surfacing of the
@@ -39,7 +40,7 @@ function authedAs(role: string) {
 }
 
 /** The four P5-04 catalogue widgets — the server registry does NOT (yet) serve backup-status. */
-const WIDGETS = [
+const WIDGETS: WidgetDef[] = [
   { key: "collection-status", title: "Collection Status", description: null, default_w: 6, default_h: 3, schema_version: 1, config: {} },
   { key: "pending-edges", title: "Pending Relationships", description: null, default_w: 4, default_h: 2, schema_version: 1, config: {} },
   { key: "recent-campaigns", title: "Recent Campaigns", description: null, default_w: 4, default_h: 3, schema_version: 1, config: {} },
@@ -47,7 +48,7 @@ const WIDGETS = [
 ];
 
 /** The same catalogue PLUS backup-status — the post-seeding future state (migration follow-up). */
-const WIDGETS_WITH_BACKUP = [
+const WIDGETS_WITH_BACKUP: WidgetDef[] = [
   ...WIDGETS,
   { key: "backup-status", title: "Backup Status", description: "Drill + off-host copy freshness", default_w: 6, default_h: 3, schema_version: 1, config: {} },
 ];
@@ -104,7 +105,7 @@ const BACKUP_XSS = {
 };
 
 /** The six dashboard/board feeds every widget body hydrates from (same set as dashboard.test.tsx). */
-function boardFeeds(widgetItems: typeof WIDGETS = WIDGETS) {
+function boardFeeds(widgetItems: WidgetDef[] = WIDGETS) {
   server.use(
     http.get("/api/v1/widgets", () =>
       HttpResponse.json({ total: widgetItems.length, items: widgetItems }),
@@ -121,7 +122,7 @@ function boardFeeds(widgetItems: typeof WIDGETS = WIDGETS) {
   );
 }
 
-function backupHandler(body: unknown, status = 200, calls: number[] = []) {
+function backupHandler(body: Record<string, unknown>, status = 200, calls: number[] = []) {
   server.use(
     http.get("/api/v1/ops/backup-status", () => {
       calls.push(1);
@@ -137,6 +138,15 @@ async function backupWidget(): Promise<HTMLElement> {
   const card = heading.closest("[data-widget]");
   if (!card) throw new Error("Backup Status card not found");
   return card as HTMLElement;
+}
+
+/**
+ * Await the body fully hydrated (both legs rendered). backupWidget() resolves on the card
+ * chrome as soon as it mounts, while the legs need one fetch+render tick — assertions on leg
+ * content must wait for this (the gated-loading test asserts the pending state instead).
+ */
+async function loadedLegs(widget: HTMLElement): Promise<void> {
+  await within(widget).findByRole("list", { name: /backup legs/i });
 }
 
 /** One leg's row — scoped by its exact label text, then its <li> (same closest() idiom). */
@@ -162,6 +172,7 @@ describe("backup-status widget (P9-05b)", () => {
     renderApp("/");
 
     const widget = await backupWidget();
+    await loadedLegs(widget);
 
     // Drill leg: healthy, independently readable.
     const drill = legRow(widget, "Drill");
@@ -191,6 +202,7 @@ describe("backup-status widget (P9-05b)", () => {
     renderApp("/");
 
     const widget = await backupWidget();
+    await loadedLegs(widget);
     for (const label of ["Drill", "Off-host copy"]) {
       const row = legRow(widget, label);
       expect(within(row).getByText("not-running")).toHaveClass("text-slate-400");
@@ -212,6 +224,7 @@ describe("backup-status widget (P9-05b)", () => {
     renderApp("/");
 
     const widget = await backupWidget();
+    await loadedLegs(widget);
     const copy = legRow(widget, "Off-host copy");
     expect(within(copy).getByText("failed")).toHaveClass("text-red-400");
     expect(
@@ -228,6 +241,7 @@ describe("backup-status widget (P9-05b)", () => {
     renderApp("/");
 
     const widget = await backupWidget();
+    await loadedLegs(widget);
     const copy = legRow(widget, "Off-host copy");
     expect(within(copy).getByText(XSS_DETAIL)).toBeInTheDocument();
     expect(widget.querySelector("script")).toBeNull();
@@ -283,6 +297,7 @@ describe("backup-status widget (P9-05b)", () => {
     renderApp("/");
 
     const widget = await backupWidget();
+    await loadedLegs(widget);
     expect(within(legRow(widget, "Drill")).getByText("ok")).toBeInTheDocument();
     expect(within(legRow(widget, "Off-host copy")).getByText("stale")).toBeInTheDocument();
     expect(calls.length).toBeGreaterThanOrEqual(1);
@@ -332,7 +347,7 @@ describe("backup-status widget (P9-05b)", () => {
     renderApp("/");
 
     const widget = await backupWidget();
-    expect(within(widget).getByRole("alert")).toHaveTextContent("Backup status unavailable");
+    expect(await within(widget).findByRole("alert")).toHaveTextContent("Backup status unavailable");
     // The rest of the board survives one dead feed.
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
 

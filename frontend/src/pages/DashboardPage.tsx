@@ -17,10 +17,22 @@ import { listCampaigns } from "../api/campaigns";
 import { listRelationships } from "../api/relationships";
 import { listRuns } from "../api/runs";
 import { qk } from "../api/queryKeys";
+import { useSession } from "../auth/session";
 import { EmptyView, ErrorView, LoadingView } from "../components/StateViews";
+import { BackupStatusWidget } from "../widgets/BackupStatusWidget";
 
 const GRID_COLS = 12;
 const ROW_H = 48;
+
+/**
+ * Widgets whose feed is admin-only server-side (P9-05b: GET /api/v1/ops/backup-status 403s for
+ * non-admins). The server widget catalogue (widget_definition, migration-seeded) has no role
+ * column, so visibility is enforced client-side with the platform's role mechanism — the session
+ * principal, the same gate RunsPage uses for its admin-only trigger controls and ShellLayout for
+ * the admin nav. The server 403s anyway (authority stays server-side); this gate keeps
+ * non-admins from ever seeing the entry or firing the request.
+ */
+const ADMIN_ONLY_WIDGET_KEYS = new Set(["backup-status"]);
 
 function toRgl(tiles: LayoutTile[]): Layout {
   return tiles.map((t) => ({ i: t.widget_key, x: t.x, y: t.y, w: t.w, h: t.h }));
@@ -63,7 +75,9 @@ function WidgetCard({
   children,
 }: {
   title: string;
-  onRemove: () => void;
+  /** Omitted for pinned cards (e.g. the admin backup-status widget) that are not part of the
+   *  persisted layout and therefore cannot be removed from it. */
+  onRemove?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -74,14 +88,16 @@ function WidgetCard({
     >
       <header className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
         <h2 className="text-sm font-semibold text-slate-100">{title}</h2>
-        <button
-          type="button"
-          aria-label={`Remove ${title}`}
-          onClick={onRemove}
-          className="rounded px-1.5 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
-        >
-          ×
-        </button>
+        {onRemove && (
+          <button
+            type="button"
+            aria-label={`Remove ${title}`}
+            onClick={onRemove}
+            className="rounded px-1.5 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+          >
+            ×
+          </button>
+        )}
       </header>
       <div className="flex-1 overflow-auto p-3 text-sm text-slate-300">{children}</div>
     </section>
@@ -178,19 +194,33 @@ const WIDGET_BODIES: Record<string, () => ReactNode> = {
   "pending-edges": PendingEdgesBody,
   "recent-campaigns": RecentCampaignsBody,
   "top-actors": TopActorsBody,
+  // P9-05b: registered now so the standard tile path works the moment the server catalogue
+  // (widget_definition) seeds the key — see the pinned-card note in DashboardPage below.
+  "backup-status": BackupStatusWidget,
 };
 
 export function DashboardPage() {
   const qc = useQueryClient();
+  const role = useSession((s) => s.principal?.role);
   const layoutQ = useQuery({ queryKey: qk.dashboardLayout.key, queryFn: getLayout });
   const widgetsQ = useQuery({ queryKey: qk.widgets.all, queryFn: listWidgets });
   const [picked, setPicked] = useState("");
   const [gridRef, gridWidth] = useMeasuredWidth();
 
+  // Registry as THIS user may see it: admin-only keys are filtered out for non-admins (the
+  // server catalogue has no role column — see ADMIN_ONLY_WIDGET_KEYS above).
+  const registry = useMemo<WidgetDef[]>(
+    () =>
+      (widgetsQ.data?.items ?? []).filter(
+        (w) => !(ADMIN_ONLY_WIDGET_KEYS.has(w.key) && role !== "admin"),
+      ),
+    [widgetsQ.data, role],
+  );
+
   const tiles = useMemo<LayoutTile[]>(() => {
     if (layoutQ.data && layoutQ.data.layout.length > 0) return layoutQ.data.layout;
-    return defaultTiles(widgetsQ.data?.items ?? []);
-  }, [layoutQ.data, widgetsQ.data]);
+    return defaultTiles(registry);
+  }, [layoutQ.data, registry]);
 
   const version = layoutQ.data?.version ?? 0;
 
@@ -221,8 +251,13 @@ export function DashboardPage() {
   if (layoutQ.isError) return <ErrorView error={layoutQ.error} />;
   if (widgetsQ.isError) return <ErrorView error={widgetsQ.error} />;
 
-  const available = widgetsQ.data.items.filter((w) => !tiles.some((t) => t.widget_key === w.key));
-  const titles = new Map(widgetsQ.data.items.map((w) => [w.key, w.title]));
+  const available = registry.filter((w) => !tiles.some((t) => t.widget_key === w.key));
+  const titles = new Map(registry.map((w) => [w.key, w.title]));
+  // P9-05b migration path: once the server catalogue serves backup-status, the standard tile
+  // path takes over and this pinned card steps aside — no double render, no code change.
+  const catalogueServesBackupStatus = (widgetsQ.data?.items ?? []).some(
+    (w) => w.key === "backup-status",
+  );
 
   return (
     <section className="space-y-3">
@@ -261,6 +296,18 @@ export function DashboardPage() {
         <p role="alert" className="text-red-400">
           {(putM.error as ApiError).message}
         </p>
+      )}
+
+      {/* P9-05b: admin-only backup-status widget (drill + off-host copy legs, both always
+          surfaced). Frontend-registered until the server catalogue seeds the key (tracked
+          follow-up — a widget_definition migration INSERT); it is NOT part of the persisted
+          layout (the server would refuse the unknown key), so it renders as a pinned card
+          rather than a grid tile. Role-gated here AND inside the widget (never fetched for
+          non-admins; the endpoint 403s anyway). */}
+      {role === "admin" && !catalogueServesBackupStatus && (
+        <WidgetCard title="Backup Status">
+          <BackupStatusWidget />
+        </WidgetCard>
       )}
 
       <div ref={gridRef}>

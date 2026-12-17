@@ -20,6 +20,8 @@ export const qk = {
   },
   widgets: { all: ["widgets"] as const },
   dashboardLayout: { key: ["dashboard-layout"] as const },
+  // P9-05b: admin backup-status feed (GET /api/v1/ops/backup-status) — singleton leaf.
+  ops: { backupStatus: ["ops", "backup-status"] as const },
   topActors: { all: ["top-actors"] as const },
   campaigns: { all: ["campaigns"] as const },
   relationships: {
