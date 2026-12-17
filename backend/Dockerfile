@@ -35,6 +35,10 @@ COPY scripts ./scripts
 COPY uvicorn_log_config.json ./uvicorn_log_config.json
 
 # Non-root runtime user (least privilege; nothing in the container needs to write).
+# P9-07: /ingest-status is pre-created + runtime-user-owned BEFORE the USER switch so the
+# ingest-status named volume (mounted there on the worker service) inherits a WRITABLE
+# mount point on first use — an empty named volume takes the image directory's ownership.
+RUN mkdir -p /ingest-status && chown 10001:10001 /ingest-status
 RUN groupadd --gid 10001 cti && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin cti
 USER 10001:10001
 

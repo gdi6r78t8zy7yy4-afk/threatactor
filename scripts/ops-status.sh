@@ -1,9 +1,11 @@
 #!/bin/sh
 # P9-05 / ADR-028 decision 4: one-command operations summary for the manual-check
-# monitoring posture. Six signals, one grep-able verdict line each:
+# monitoring posture. Seven signals, one grep-able verdict line each:
 #
 #   drill-status      last-drill-status.json  (scheduled-backup.sh — capture+drill sidecar)
 #   copy-status       last-copy-status.json   (offhost-replicate.sh — off-host restic leg)
+#   ingest-status     last-ingest-status.json (worker scheduled-ingestion arq crons —
+#                     P9-07 / ADR-028 d5; ingest-status volume, worker-written)
 #   disk-headroom     df of the filesystem backing docker's data
 #   cert-expiry       the TLS edge's served cert (prod overlay `proxy` service only)
 #   worker-heartbeat  arq's TTL health-check key in redis (arq:queue:health-check —
@@ -41,11 +43,15 @@
 # OPS_FRESHNESS_SECONDS — the SAME env knob and default as the api's
 # GET /api/v1/ops/backup-status endpoint (app.core.config ops_freshness_seconds);
 # tune both sides together to 2× your actual interval.
+# ingest-status (P9-07) reuses this window — a dead cron ages its marker past it and FAILs.
 #
 # ENV KNOBS (all optional; see .env.example):
 #   OPS_STATUS_DIR            read the status files from this directory instead of docker
 #   OPS_BACKUP_VOLUME         volume name (default threatactors_backup-dumps — compose
 #                             project `name: threatactors` + the backup-dumps volume)
+#   OPS_INGEST_VOLUME         volume holding last-ingest-status.json (default
+#                             threatactors_ingest-status — compose project + volume;
+#                             read through the `worker` service at /ingest-status)
 #   OPS_FRESHNESS_SECONDS     staleness window (default 172800 = 48h; see above)
 #   OPS_DISK_MIN_FREE_PCT     disk-headroom FAIL threshold (default 10 — fails when df's
 #                             used capacity ≥ 100 − this, i.e. fewer than N% free;
@@ -77,7 +83,7 @@
 set -u
 
 usage() {
-  sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,66p' "$0" | sed 's/^# \{0,1\}//'
 }
 case "${1:-}" in
   -h | --help)
@@ -123,11 +129,15 @@ OPS_CERT_HOST=${OPS_CERT_HOST:-127.0.0.1}
 OPS_CERT_PORT=${OPS_CERT_PORT:-443}
 OPS_CERT_SNI=${OPS_CERT_SNI:-}
 OPS_BACKUP_VOLUME=${OPS_BACKUP_VOLUME:-threatactors_backup-dumps}
+# P9-07: the scheduled-ingestion status volume — separate from the backup-specific
+# backup-dumps volume by design (the worker writes, this script reads).
+OPS_INGEST_VOLUME=${OPS_INGEST_VOLUME:-threatactors_ingest-status}
 OPS_STATUS_DIR=${OPS_STATUS_DIR:-}
 OPS_DISK_TARGET=${OPS_DISK_TARGET:-}
 
 DRILL_FILE=last-drill-status.json
 COPY_FILE=last-copy-status.json
+INGEST_FILE=last-ingest-status.json
 HEALTH_KEY=arq:queue:health-check
 
 N_PASS=0
@@ -279,6 +289,98 @@ leg_verdict() { # $1=signal  $2=filename  $3=leg label (drill|copy)
   fi
 }
 
+# --- P9-07 ingest-status leg (ADDITIVE — the QA-17-hardened reader/verdict above stay
+# untouched for the backup legs; this is a deliberate parallel, not a refactor).
+# Same three-step read as read_status_file, against the INGEST surface: the
+# OPS_INGEST_VOLUME volume, read through the `worker` service (the writer — always on
+# in the base stack, no profile) at /ingest-status. Same exit-code discipline:
+# 42 = genuinely absent (WARN), 43 = directory-where-file-should-be (read error),
+# anything else = read/docker failure (FAIL — never masked as the benign case).
+read_ingest_status_file() { # $1=filename
+  STATUS_STATE=error
+  STATUS_CONTENT=
+  name=$1
+
+  if [ -n "$OPS_STATUS_DIR" ]; then
+    p="$OPS_STATUS_DIR/$name"
+    if [ -f "$p" ]; then
+      if STATUS_CONTENT=$(cat "$p" 2>/dev/null); then
+        STATUS_STATE=present
+      fi
+    elif [ -d "$p" ]; then
+      STATUS_STATE=error
+    else
+      STATUS_STATE=absent
+    fi
+    return
+  fi
+
+  # (2) host-side mountpoint fast path (Linux hosts) — the RUNBOOK off-host copy hook.
+  mp=$(docker volume inspect "$OPS_INGEST_VOLUME" --format '{{.Mountpoint}}' 2>/dev/null) || mp=
+  if [ -n "$mp" ] && [ -r "$mp/$name" ]; then
+    if STATUS_CONTENT=$(cat "$mp/$name" 2>/dev/null); then
+      STATUS_STATE=present
+      return
+    fi
+  fi
+
+  # (3) one-off container read through the worker service (Docker Desktop posture —
+  # the mountpoint lives inside the VM and is NOT host-readable).
+  if out=$(docker compose run --rm --no-deps worker sh -c \
+    "if [ -f /ingest-status/$name ]; then cat /ingest-status/$name; elif [ -d /ingest-status/$name ]; then exit 43; else exit 42; fi" 2>/dev/null); then
+    STATUS_CONTENT=$out
+    STATUS_STATE=present
+  else
+    rc=$?
+    if [ "$rc" -eq 42 ]; then
+      STATUS_STATE=absent
+    fi
+  fi
+}
+
+ingest_verdict() { # $1 unused — the ingest leg is one fixed file; parsing discipline
+                  # mirrors leg_verdict (first-line anchored ok, F-05-04 hardening).
+  read_ingest_status_file "$INGEST_FILE"
+  case "$STATUS_STATE" in
+    absent)
+      emit ingest-status WARN "ingest status file absent — ingest not configured/running (opt-in)"
+      return
+      ;;
+    error)
+      emit ingest-status FAIL "cannot read $INGEST_FILE from the ingest volume (docker/volume read failed; set OPS_STATUS_DIR to override)"
+      return
+      ;;
+  esac
+
+  content=$STATUS_CONTENT
+  if [ -z "$(printf '%s' "$content" | tr -d '[:space:]')" ]; then
+    emit ingest-status FAIL "$INGEST_FILE is empty — status file malformed"
+    return
+  fi
+  first_line=$(printf '%s' "$content" | head -n 1)
+  if ! printf '%s' "$first_line" | grep -Eq '"ok"[[:space:]]*:'; then
+    emit ingest-status FAIL "$INGEST_FILE is not a status file (no ok field) — malformed"
+    return
+  fi
+  detail=$(printf '%s' "$content" | sed -n 's/.*"detail"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  if ! printf '%s' "$first_line" | grep -Eq '^[[:space:]]*\{[[:space:]]*"ok"[[:space:]]*:[[:space:]]*true'; then
+    emit ingest-status FAIL "last ingest run NOT ok — ${detail:-no detail recorded}"
+    return
+  fi
+  ts=$(printf '%s' "$content" | sed -n 's/.*"ts"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  if ! ts_epoch=$(epoch_of_iso "$ts"); then
+    emit ingest-status FAIL "$INGEST_FILE has an unparseable ts ('$ts') — malformed"
+    return
+  fi
+  now_epoch=$(date +%s)
+  age=$((now_epoch - ts_epoch))
+  if [ "$age" -gt "$OPS_FRESHNESS_SECONDS" ]; then
+    emit ingest-status FAIL "last ingest run stale — ts=$ts is $(fmt_age "$age") old, beyond the $(fmt_window) window (dead cron or ingestion stopped)"
+  else
+    emit ingest-status PASS "last ingest ok — ts=$ts ($(fmt_age "$age") old)"
+  fi
+}
+
 # --- disk headroom: df of the filesystem backing docker's data (choice documented in header)
 disk_verdict() {
   target=$OPS_DISK_TARGET
@@ -395,6 +497,7 @@ printf '# ops-status — one-command ops summary (ADR-028 d4 manual-check postur
 
 leg_verdict drill-status "$DRILL_FILE" drill
 leg_verdict copy-status "$COPY_FILE" copy
+ingest_verdict
 disk_verdict
 cert_verdict
 heartbeat_verdict

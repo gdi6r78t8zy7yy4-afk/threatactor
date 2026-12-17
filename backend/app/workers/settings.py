@@ -13,6 +13,13 @@ from arq.cron import cron
 
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
+from app.workers.ingest import (
+    ATTACK_CRON_HOUR,
+    ATTACK_CRON_MINUTE,
+    ATTACK_CRON_WEEKDAY,
+    scheduled_ingest,
+    scheduled_ingest_attack,
+)
 from app.workers.jobs import maintain_partitions, run_collection
 
 
@@ -38,5 +45,20 @@ class WorkerSettings:
     functions = [noop_ping, run_collection]
     # KI-005 (P8-01): daily partition maintenance at 03:15 UTC — keeps audit_log and
     # collection_run ahead of the fixed window; idempotent, safe to re-run manually.
-    cron_jobs = [cron(maintain_partitions, hour=3, minute=15)]
+    # P9-07 (ADR-028 decision 5): daily scheduled ingestion + the weekly ATT&CK
+    # pinned re-ingest. The INGEST_ENABLED gate is read by the jobs at invocation
+    # (not here), so the registered set stays deterministic; the daily fire time is
+    # the INGEST_HOUR/INGEST_MINUTE knobs (default 04:00 UTC, after partition
+    # maintenance). The weekly ATT&CK schedule is a module constant — cadence changes
+    # are ADR-level, like the ADR-015 version pin.
+    cron_jobs = [
+        cron(maintain_partitions, hour=3, minute=15),
+        cron(scheduled_ingest, hour=settings.ingest_hour, minute=settings.ingest_minute),
+        cron(
+            scheduled_ingest_attack,
+            weekday=ATTACK_CRON_WEEKDAY,
+            hour=ATTACK_CRON_HOUR,
+            minute=ATTACK_CRON_MINUTE,
+        ),
+    ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

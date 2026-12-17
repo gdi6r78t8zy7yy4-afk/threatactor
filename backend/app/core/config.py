@@ -65,6 +65,31 @@ class Settings(BaseSettings):
     # Tune both sides together to 2× your actual interval.
     ops_freshness_seconds: int = Field(default=172800, ge=1)
 
+    # P9-07 (ADR-028 decision 5): daily scheduled ingestion — arq cron jobs in the worker.
+    # Master gate: false (test/staging) keeps the crons registered but no-ops them and
+    # writes no status file, so scripts/ops-status.sh reports ingest-status WARN
+    # "not configured/running" — the opt-in-absent posture, same convention as the
+    # backup legs. The crons re-read this at invocation (not registration), so the
+    # worker's registered job set stays deterministic.
+    ingest_enabled: bool = True
+    # Optional STIX/TAXII pull leg — default OFF: zero TAXII calls when disabled (the
+    # client is never even constructed). TAXII persistence is deliberately out of scope
+    # (app/connectors/taxii.py is a client foundation with no collect() semantics); the
+    # leg validates the bundle and reports the object count on the status surface.
+    ingest_taxii_enabled: bool = False
+    taxii_url: str = ""  # TAXII 2.1 server root (required when the leg is enabled)
+    taxii_collection: str = ""  # collection id to pull (empty = first from discovery)
+    # Daily-leg fire time (UTC) — the "interval knob" for an arq wall-clock cron:
+    # daily cadence is the ADR-028 d5 decision; this tunes WHEN. The weekly ATT&CK
+    # re-ingest schedule is a module constant in app.workers.ingest (cadence changes
+    # are ADR-level, like the ADR-015 version pin).
+    ingest_hour: int = Field(default=4, ge=0, le=23)
+    ingest_minute: int = Field(default=0, ge=0, le=59)
+    # Where the worker writes last-ingest-status.json — the ingest-status volume mount
+    # in docker-compose.yml (worker rw). scripts/ops-status.sh reads it via the matching
+    # read path (OPS_STATUS_DIR override / volume mountpoint / `compose run worker`).
+    ingest_status_dir: str = "/ingest-status"
+
     @field_validator("cors_origins")
     @classmethod
     def _reject_wildcard_origins(cls, value: list[str]) -> list[str]:

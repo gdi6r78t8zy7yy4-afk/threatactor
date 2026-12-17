@@ -112,6 +112,26 @@ services:
       # KI-003 closure: the worker still receives DATABASE_URL (its jobs open their own
       # engines from settings) — but now under a least-privilege role, not the owner.
       DATABASE_URL: postgresql+asyncpg://cti_worker:${CTI_WORKER_DB_PASSWORD:?set CTI_WORKER_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+      # P9-07 (ADR-028 decision 5): scheduled-ingestion knobs — same names/defaults as
+      # app.core.config (documented in .env.example). INGEST_ENABLED=false disables the
+      # daily crons for test/staging; the TAXII leg is INGEST_TAXII_ENABLED-gated,
+      # default OFF (zero TAXII calls when off). MISP_URL/MISP_API_KEY gate the MISP
+      # leg (registry factory contract).
+      INGEST_ENABLED: ${INGEST_ENABLED:-true}
+      INGEST_TAXII_ENABLED: ${INGEST_TAXII_ENABLED:-false}
+      TAXII_URL: ${TAXII_URL:-}
+      TAXII_COLLECTION: ${TAXII_COLLECTION:-}
+      INGEST_HOUR: ${INGEST_HOUR:-4}
+      INGEST_MINUTE: ${INGEST_MINUTE:-0}
+      INGEST_STATUS_DIR: ${INGEST_STATUS_DIR:-/ingest-status}
+    volumes:
+      # P9-07: scheduled-ingestion status surface — the worker's arq cron jobs write
+      # last-ingest-status.json here; scripts/ops-status.sh reads it (ingest-status
+      # signal) via the volume mountpoint or a `compose run worker` fallback. Separate
+      # from the backup-specific backup-dumps volume by design. The image pre-creates
+      # /ingest-status owned by the runtime user so the empty named volume inherits a
+      # writable mount point (Dockerfile).
+      - ingest-status:/ingest-status
     depends_on:
       redis:
         condition: service_healthy
@@ -215,3 +235,7 @@ volumes:
   pg-data:
   redis-data:
   backup-dumps:
+  # P9-07: scheduled-ingestion status files (last-ingest-status.json) — worker-written,
+  # ops-status.sh-read. Created empty on `docker compose up`; the ingest-status signal
+  # WARNs (opt-in-absent) until the worker's first cron firing lands a marker.
+  ingest-status:
