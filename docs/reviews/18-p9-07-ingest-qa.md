@@ -429,3 +429,285 @@ both need their red tests to fail against current code first (AGENTS.md §2). Pe
 procedure: Critical and Major findings block DONE — P9-07 returns to the implementing engineer,
 with a scoped re-review expected (the Minors can fold with the remediation or land after, per PM
 discretion).
+
+---
+
+# Scoped re-review (remediation) — 2026-12-18
+
+Same independent reviewer, fresh session (this doc is the complete record of review 18; I
+produced none of the remediation). Scope: the 8 remediation commits `43d9c39..9a2d2f9` + the
+orchestrator doc-fold `ec51d4f`, verified against my 18 findings above. Everything below was
+re-executed by me on this machine — red-phase reproductions in a scratch worktree, my OWN
+independent real-arq probe (not the implementer's tests), mutation batteries, the full
+regression surface. Pinned to `ec51d4f` (branch `main`, tree clean before and after; dev + test
+stacks left exactly as found; all scratch artifacts removed — §Re-review cleanup).
+
+**Doc choice:** appended here rather than a separate `18b` file — review-15/17 precedent, the
+finding's full history stays in one document.
+
+## Re-review verdict
+
+| Finding | Original severity | Status | Evidence (re-executed) |
+|---|---|---|---|
+| F-18-01 arq dict-ctx seam | **Critical** | **CLOSED** | red re-run @2335115 (exact Probe-1 attack-leg class) + green suite + MY independent real-arq probe PART A (§Re-review Probe A) |
+| F-18-02 job-timeout ceiling | **Major** | **CLOSED** | red re-run @7d4717e (timeout_s=None pin + silent-cancel kill) + green suite + MY independent kill probe PART B (§Re-review Probe B) + consistency pin read |
+| F-18-03 compose-side pin | Minor | **CLOSED** | new pin mutation-proved both directions (§Re-review mutations) |
+| F-18-04 slot budget | Minor | **CLOSED** | docstring + explicit `max_jobs=10` pin read (== arq default, worker.py:203 — no behaviour change); RUNBOOK paragraph |
+| F-18-05 stale text | Minor | **CLOSED** | diff read: 3 text occurrences, assertions byte-identical (`len(verdicts) == len(SIGNALS)` untouched) |
+| F-18-06 RUNBOOK KI-029 | Minor | **CLOSED** | RUNBOOK daily-ingest section read: weekly-leg cross-check present and accurate |
+
+**FINAL VERDICT for P9-07: ACCEPT** (0 open findings; no new findings). The two blockers are
+remediated exactly along the lines review 18 prescribed (three-shape ctx resolution incl. the
+`ctx['redis']` reuse option (a); per-cron `timeout=` above the internal deadline — the surgical
+option, not the global `job_timeout`), and the regression tier I asked for (real-arq ctx shape +
+real Worker firing) now exists AND passes under my own independent reproduction.
+
+## 1. TDD order + red honesty — VERIFIED
+
+Chronology via `git log` (oldest first): `2335115` (red, test-only +136) → `1c10338` (green) →
+`7d4717e` (red, test-only +109 across two test files) → `e5d81e1` (green) → `6357a42` →
+`9badcf0` → `04755cf` → `9a2d2f9` (gate fix) → `ec51d4f` (docs fold). `git show --stat`: both
+red commits touch test files only.
+
+**Red re-runs (scratch worktree at each red commit, main-repo venv, test stack 15432/16379):**
+
+- `@2335115` — `test_jobs_under_real_arq_dict_ctx` + `test_cron_fires_under_real_arq_worker_end_to_end`:
+  **2 failed, exit 1**. Failure class is verbatim my Probe-1 attack leg: dict-ctx leg →
+  `scheduled-ingest:failed` (4× `worker.ingest.enqueue_failed`); real-Worker leg → status
+  `ok=false` with detail `daily: cisa_kev=FAILED(enqueue failed) … taxii=off`.
+- `@7d4717e` — `test_ingest_cron_timeouts_exceed_internal_deadline` +
+  `test_arq_kill_mid_wait_publishes_observable_failure`: **2 failed, exit 1**. Pin fails on
+  `assert None is not None` (timeout_s=None, message quotes the 300s-vs-900s mechanism); kill
+  test fails with `Failed: the killed firing published no status file — silent cancel` while
+  arq logs `1.00s ! cron:scheduled_ingest failed, TimeoutError` inside `_await_runs`
+  (ingest.py:291/326) — my Probe-2 silent-cancel class, reproduced.
+
+Red honesty holds: the reds fail for exactly the reasons the findings state, on the pre-fix code.
+
+## 2. Green suites (my runs) + the independent real-arq proof
+
+| Command (backend venv) | Result | Exit |
+|---|---|---|
+| `pytest tests/test_scheduled_ingest_worker.py` (test stack) | **16 passed** (13 prior + 2 F-18-01 + 1 F-18-02) | 0 |
+| `pytest tests/test_scheduled_ingest.py` | **16 passed** (15 prior + 1 timeout pin) | 0 |
+
+**My independent probe** (scratch script, approved temp dir, removed; NOT the implementer's
+tests — written from my Probe 1/2 templates; real arq Worker against the TEST stack, scratch DB
+`threatactors_qa18b_probe` dropped, Redis db 12 flushed, registry stubbed — zero live egress):
+
+- **PART A (Probe-1 reproduction, fixed code): PASS.** A real `Worker` with a
+  `run_at_startup` cron fired through the real runtime (arq log: `→ cron:ctx_probe()` …
+  `5.08s ← cron:ctx_probe ● 'scheduled-ingest:ok'`). The ctx the job actually received:
+  **`type=dict`, keys `['enqueue_time', 'job_id', 'job_try', 'redis', 'score']`,
+  `ctx['redis']` is an `ArqRedis`** — arq's real contract, captured live. All four legs
+  enqueued and drained (`← … ● '<connector>:success:7'` ×4); 4 `collection_run` rows
+  `success`/`trigger='scheduled'`; status file `ok=true`, detail carries `name=ok(7)` per leg +
+  `misp=skipped(not configured)` + `taxii=off`; **`jobs_complete=5, jobs_failed=0`**. The
+  headline feature — daily automated refresh through the real runtime — works.
+- **PART B (Probe-2 kill reproduction, fixed code): PASS.** Cron registered with `timeout=1`
+  vs internal deadline patched to 120s (kill provably lands mid-wait), over a **pre-seeded
+  `ok=true` file** (the masking vector): arq killed the firing at **1.01s** (`! cron:scheduled_ingest
+  failed, TimeoutError`), and the job's `CancelledError` handler **published `ok=false` with the
+  `KILLED(arq job timeout exceeded - firing cancelled mid-wait)` marker, overwriting the seeded
+  file** (ts moved 2026-12-17 → now); `jobs_failed=1`. The anti-masking property — a killed
+  firing can never leave yesterday's PASS serving — is proven end-to-end.
+- Probe exit 0. (Honest note: my first probe attempt carried a port-export bug and briefly
+  targeted the DEV stack before I killed it — see §Re-review cleanup for the damage assessment
+  and removal; the runs above are the corrected ones against the test stack.)
+
+**The suite's own real-arq proof** (`test_cron_fires_under_real_arq_worker_end_to_end` +
+`test_jobs_under_real_arq_dict_ctx`) re-ran green in the 16-test suite above; my probe is the
+independent cross-check that neither the suite nor the orchestrator's re-runs could substitute
+for. The structural gap review 18 identified (suite only exercises call shapes arq never takes)
+is closed: the new tier exercises the real runtime path.
+
+## 3. F-18-02 implementation read — CORRECT, per-cron
+
+`INGEST_CRON_TIMEOUT_MARGIN_SECONDS=300`, `INGEST_CRON_TIMEOUT_SECONDS = RUN_TIMEOUT_SECONDS +
+margin = 1200` (ingest.py:96-97); BOTH crons registered with `timeout=INGEST_CRON_TIMEOUT_SECONDS`
+(settings.py:72-87) — per-cron, NOT a global `job_timeout` (the surgical option; `run_collection`
+keeps the default cap). Both jobs gained `except asyncio.CancelledError` handlers publishing
+`ok=false` + `KILLED_MARKER` then re-raising (ingest.py:449-456, :512-516); `finally` still
+disposes the engine and closes an owned queue. Layering documented in the module docstring
+(internal deadline = reachable observable failure path; arq kill = far-out safety net that still
+publishes). The consistency pin (`test_ingest_cron_timeouts_exceed_internal_deadline`) reads the
+registered CronJobs' `timeout_s` and asserts not-None AND strictly `> RUN_TIMEOUT_SECONDS` for
+both crons — exactly the cross-layer drift guard I asked for; red re-run proved it fails on the
+pre-fix code.
+
+## 4. Bandit rename choice — RATIFIED (rename > nosec)
+
+The gate-fix `9a2d2f9` renamed `KILLED_TOKEN` → `KILLED_MARKER` instead of `# nosec`. I ran
+bandit myself on scratch files (same `pyproject.toml` config):
+
+| Scratch input | Bandit result |
+|---|---|
+| `KILLED_TOKEN = "KILLED(arq job timeout exceeded - …)"` (old name) | **B105 fires** — the false positive (bandit matches the `TOKEN` keyword in the variable NAME, not the value) |
+| `KILLED_MARKER = "KILLED(arq job timeout exceeded - …)"` (new name) | No issues |
+| `DB_PASSWORD = "hunter2-scratch"` (genuine hardcoded password) | **B105 fires — the gate stays armed** |
+
+Plus: bandit on HEAD `app/` exits 0 (only the pre-existing nosec/B608 WARNING-noise baseline
+recorded in review 18); no `nosec` anywhere in ingest.py; no `KILLED_TOKEN` residue; the VALUE
+is unchanged — the kill test and my PART B probe both assert the same `KILLED(...)` marker the
+detail carries. **Ratified:** rename removes the false positive without suppressing anything;
+a `nosec` would have (a) blinded that line to future genuine findings and (b) added to the
+codebase's existing nosec-noise (bandit's own WARNING output shows the cost). The implementer's
+"gate stays armed" claim is proven, not just asserted.
+
+## 5. F-18-03 pin teeth — mutation-proved both directions
+
+- HEAD: `pytest tests/test_ops_status_script.py` → **37 passed, exit 0** (36 prior + the new
+  `test_ingest_compose_source_pins`).
+- **My mutation (review 18's exact compose-side rename)**: `ingest-status:` volume + the worker
+  mount renamed to `ingest-RENAMED:` in docker-compose.yml ONLY → the new pin **FAILS (exit 1)**
+  on the volume-declaration assert; the script-side pin `test_ingest_read_path_source_pins`
+  still passes in the same run (the two pins are independent — correct). `git checkout --`
+  restored → pin passes (exit 0), `git status --short` empty.
+- The pin isolates the WORKER service block by regex before asserting the mount (a mount on any
+  other service would not be the writer) — sound harness, no stack needed.
+
+## 6. Three-shape ctx resolution — VERIFIED; degrade-branch judgment
+
+`_open_queue(ctx: object | None, settings)` read at HEAD (ingest.py:206-231):
+
+- **(a) arq dict ctx** → `isinstance(ctx, Mapping)` + `isinstance(ctx.get("redis"), ArqRedis)`
+  → reuse the worker's pool, `owns=False` (no connection churn). Covered: dict-ctx test,
+  real-Worker test, my PART A probe (which also proves the reuse path — the firing succeeded
+  through the worker's own pool).
+- **(b) None** → lazy `ArqRedis.from_url(settings.redis_url)`, `owns=True` (the proven CONTROL
+  path). Covered: every direct-call test.
+- **(c) ready ArqRedis** → pass-through, `owns=False`. Covered: `test_wait_deadline_is_bounded_…`
+  and `test_enqueue_failure_marks_row_failed_no_orphan_queued` (both call the jobs with a real
+  `ArqRedis`).
+- **Degrade branch** (dict ctx without a usable pool → warning + fall through to (b)):
+  implementer flagged it as untested. **Judgment: ACCEPTABLE, not a finding.** It fails SAFE —
+  the fallback target is the fully-proven (b) path, the warning log keeps it observable, and it
+  is unreachable under the shipped arq 0.28.0 (`run_job` always nests `self.ctx['redis'] = self.pool`,
+  worker.py:361). A test here would pin a hypothetical arq-contract-change behaviour; if arq
+  ever changes the contract, degrading to the lazy client is exactly the desired behaviour.
+  The `owns`/`finally` cleanup is correct for every shape (only the owned lazy client is closed).
+
+Docstring premise corrected (ingest.py:392-399 now states arq passes a DICT and cites
+worker.py:582/:361/:595/:754-767 — matching the runtime; the false "stale annotation" claim is
+gone).
+
+## 7. maintain_partitions observation — RATIFIED as observation-only
+
+Re-verified myself: `maintain_partitions(ctx: object | None = None, …)` (jobs.py:24-39) never
+touches ctx in its body — safe under the real dict ctx, same analysis as review 18 (it works
+because it IGNORES ctx, not because of its annotation). `noop_ping(ctx: ArqRedis)` (settings.py:27)
+and `run_collection(ctx: ArqRedis | None, …)` (jobs.py:60) carry misleading annotations (arq
+passes a dict) but likewise never use ctx — harmless. **Ratified: observation, future cleanup
+candidate** (annotation alignment is a surface change on P8/P1 code; no behaviour to fix). No
+escalation.
+
+## 8. F-18-04/05/06 — read and verified
+
+- **F-18-04**: module-docstring "Worker-slot budget" paragraph (ingest.py:36-41) + explicit
+  `max_jobs = 10` in WorkerSettings (settings.py:48-53) with the constraint comment. `max_jobs=10`
+  equals arq's default (worker.py:203) — **no behaviour change**, the assumption is now visible
+  and changeable deliberately. RUNBOOK daily-ingest section carries the operator-facing version.
+  *Nuance recorded (not a finding):* the docs say "at max_jobs=1 or 2 … every firing → TIMEOUT"
+  — at `=1` that is a guaranteed deadlock (the cron holds the only slot); at `=2` it is
+  worst-case starvation (4 legs serialised vs the 900s deadline), not a literal guarantee for
+  every firing. Moot at the pinned 10; the actionable constraint (never lower below 2; 10 is the
+  safe default) is correct.
+- **F-18-05**: diff `9badcf0` — three text occurrences ("six"→"seven": two assertion messages +
+  one comment); the assertions themselves (`len(verdicts) == len(SIGNALS)`, the summary check,
+  the stderr check) are byte-identical. No weakening.
+- **F-18-06**: RUNBOOK daily-ingest section now carries the weekly-leg cross-check: last-writer-wins
+  shared signal, a dead weekly-only cron is INVISIBLE on ops-status, and the operator action —
+  cross-check RunsPage for a recent `mitre_attack` row with `trigger='scheduled'` (expected
+  Monday 04:30 UTC); absence beyond the window = weekly leg dead. Accurate, in the right place
+  (where daily-check operators read), consistent with the KI-029 disposition.
+
+## 9. KI-029 concurrence — STANDS
+
+My review-18 concurrence with the orchestrator's disposition (accepted residual, per-leg signal
+as follow-up) is unchanged; the remediation does not touch the one-signal-both-crons design. The
+RUNBOOK cross-check (F-18-06) was the only ask attached to it, and it is now delivered — the
+fold closes it. The residual becomes materially more relevant at the next ATT&CK pin bump
+(ADR-015 manual act), where the weekly leg is the version-landing mechanism — the RUNBOOK now
+tells the operator exactly that.
+
+## 10. Regressions — all my runs, all green (KI-018: pipestatus for piped runs)
+
+| Command | Result | Exit |
+|---|---|---|
+| `backend: pytest -q -m "not integration" --cov=app` | **219 passed**, 668 deselected (24.8s) | 0 |
+| `backend: POSTGRES_PORT=15432 REDIS_PORT=16379 pytest -q -m integration --cov=app` | **668 passed**, 219 deselected (168.0s) | 0 |
+| `backend: pytest tests/test_authz.py` (test stack) | **323 passed** | 0 |
+| `backend: pytest tests/test_ops_status_script.py` | **37 passed** | 0 |
+| `backend: ruff check --no-cache app scripts tests` | All checks passed | 0 |
+| `backend: mypy` | Success: no issues found in **86** source files | 0 |
+| `backend: bandit -c pyproject.toml -r app -q` | exit 0 (pre-existing WARNING-noise baseline unchanged) | 0 |
+| `make worker-smoke` | `arq worker OK: ['noop_ping', 'run_collection']` | 0 |
+| `frontend: npx vitest run` | **94 passed** (19 files) | 0 |
+| `gitleaks detect --log-opts="43d9c39..HEAD"` | 9 commits scanned, no leaks found | 0 |
+
+Counts match the expected remediation deltas exactly: unit 217→**219** (+timeout pin, +compose
+pin), integration 665→**668** (+dict-ctx, +real-Worker e2e, +kill test), authz 323 (no routes
+added — manifest untouched), ops-status 36→**37**, frontend 94. No coverage regressions observed
+(integration TOTAL 91%; the coverage-gate target is untouched by this wave).
+
+## Re-review Probe A/B — independent reproduction detail (for the record)
+
+Probe script: standalone (not pytest), test stack only (fail-fast port asserts added after my
+first attempt mis-targeted the dev stack — see cleanup), scratch DB dropped + Redis db 12
+flushed afterwards, registry stubbed with minimal duck-typed connectors (`name` + `collect()` —
+the `run_connector` contract), zero live egress. PART A asserts: ctx type/keys/pool-type captured
+live, 4 rows success+scheduled, status ok=true with per-leg tokens, jobs_failed=0. PART B asserts:
+kill at ~1s mid-wait (internal deadline 120s), status file OVERWRITTEN from the pre-seeded ok=true
+(ts changed, ok=false, KILLED marker), jobs_failed=1. Both PASS, probe exit 0. One probe-side
+timing note: arq increments `jobs_failed` slightly AFTER the job's CancelledError handler
+publishes (the job's `finally` dispose runs first) — the implementer's kill test correctly does
+NOT assert the counter (it asserts the observable status file); my probe polls for it.
+
+## Re-review cleanup
+
+- **My own first probe attempt** (before I caught the port-export bug) briefly targeted the DEV
+  stack: it created + migrated scratch DB `threatactors_qa18b_probe` on dev postgres and wrote 5
+  arq keys (4 results + a heartbeat) to dev redis **db 12** (an unused db). Damage assessment +
+  removal: scratch DB dropped (dev postgres now: postgres/threatactors/template1/template0 only);
+  dev redis db 12 flushed to 0 (the 5 keys were all my probe's); dev redis **db 0** (the real
+  queue) untouched throughout — its single pre-existing key is the dev worker's heartbeat; the
+  dev stack's real `threatactors` database was never connected to (the probe's DATABASE_URL
+  pointed at the scratch DB). No containers rebuilt or restarted; the dev worker still runs the
+  OLD image, as found. The corrected probe ran against the test stack only (fail-fast port
+  asserts now in the script).
+- Git tree clean before and after (`git status --short` empty); compose mutation restored via
+  `git checkout --` and re-verified.
+- Scratch worktree (`qa18b-red2335115`) removed (`git worktree list` shows main only); probe
+  dir, bandit scratch dir, status dirs, run logs — all removed; no scratch images or volumes
+  created this session.
+- Test stack up 15432/16379 before and after, untouched; dev stack 6 containers up and healthy
+  before and after.
+
+## PM must-weigh (re-review additions — supersedes nothing in the original list; item 3 there still stands)
+
+1. **Deployment operational change (unchanged, still the headline):** the dev stack runs the OLD
+   image; P9-07 goes live only after `docker compose build worker` + up. After the rebuild,
+   `INGEST_ENABLED` defaults to **true** → real daily external egress begins (CISA/NVD/EPSS daily
+   04:00 UTC, ATT&CK weekly Monday 04:30 UTC) and the status file starts publishing. Test/staging
+   must set `INGEST_ENABLED=false` (documented). Deployment is a go-live decision — not made here.
+2. **The `max_jobs` constraint is now explicit** (`WorkerSettings.max_jobs = 10`, == arq default,
+   RUNBOOK-documented). Any future change must keep it ≥ 2; below that the waiting cron starves
+   its own legs. No action needed — recorded so the next person touching WorkerSettings sees it.
+3. **The untested degrade branch** (dict ctx without a usable pool → lazy-client fallback +
+   warning): graded ACCEPTABLE this re-review (§6) — fails safe to a proven path. Recorded here
+   so the PM weighs it knowingly; if it is ever exercised in production, the warning log
+   `worker.ingest.arq_ctx_without_pool` is the signal.
+4. **maintain_partitions/noop_ping/run_collection ctx annotations** — observation-only cleanup
+   candidate (§7), no action this wave.
+
+## Re-review FINAL VERDICT — P9-07: **ACCEPT**
+
+All 18 review-18 findings are closed with reproduced evidence; the two blockers (F-18-01
+Critical, F-18-02 Major) are remediated along the prescribed lines and proven independently —
+my own real-arq probe shows the crons now fire correctly through the real runtime (dict ctx
+resolved, legs enqueued and drained, ok=true, jobs_failed=0) and that an arq-killed firing now
+publishes an observable ok=false KILLED status instead of dying silently. The regression surface
+is fully green at the expected counts. No new findings; the judgment calls (bandit rename,
+degrade branch, maintain_partitions) are ratified in §4/§6/§7. P9-07 proceeds to PM acceptance;
+the deployment decision (worker rebuild → scheduled egress begins) remains a go-live act per
+§PM must-weigh 1.
