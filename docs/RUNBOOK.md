@@ -472,6 +472,19 @@ module constant), `INGEST_STATUS_DIR` (default /ingest-status), `OPS_INGEST_VOLU
 the client is never constructed), `TAXII_URL`/`TAXII_COLLECTION`, `MISP_URL`/`MISP_API_KEY`
 (the MISP leg runs only when both are set).
 
+Worker-slot budget: the scheduled-ingestion cron job occupies ONE worker slot for its whole
+lifetime (the firing waits for the enqueued collection runs to drain before returning). Keep
+the worker's `max_jobs` ≥ 2 (pinned/default: 10) — at max_jobs=1 or 2 the waiting firing
+starves the very `run_collection` jobs it waits for and every firing ends in TIMEOUT.
+`WorkerSettings.max_jobs` is pinned explicitly so the assumption is changeable deliberately.
+
+Weekly-leg cross-check (KI-029): the weekly ATT&CK leg shares the same ingest-status signal
+as the daily leg (last-writer-wins) — a dead weekly-only cron is INVISIBLE on ops-status (the
+daily firing keeps the file fresh). If the weekly re-ingest matters — e.g. after an ATT&CK
+version-pin bump (ADR-015) — cross-check RunsPage for a recent `mitre_attack` row with
+trigger='scheduled' (expected Monday 04:30 UTC); absence beyond the window means the weekly
+leg is dead.
+
 ## Backup-status endpoint (P9-05 — feeds the P9-05b widget)
 
 `GET /api/v1/ops/backup-status` — admin-only (401 unauth, 403 analyst/reader; denials audited
